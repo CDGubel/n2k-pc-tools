@@ -42,7 +42,7 @@ Check that the PCAN adapters are visible (nothing is opened):
 | Stage | What | Needs | Status |
 |---|---|---|---|
 | 1 | Install; decode frames offline; simulated two-node bus | Nothing | **done** (2026-11-28) |
-| 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | |
+| 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
 | 3 | Test node: `N2KDevice` on the PC against the board's node firmware | Board at phase 4 | |
 | 4 | GUI | Stages 2 and 3 | |
 
@@ -90,6 +90,63 @@ the null address 254), both claim address 100, node A has the lower NAME
 Each node then sends its Product Information (PGN 126996, 20 Fast Packet
 frames, left out above).
 
+## Stage 2: two PCANs on a real bus
+
+Bench: PCAN-USB (PEAK device ID 255) and PCAN-USB FD (device ID 0, used in
+classic CAN mode), DE-9 to DE-9: CAN_H pin 7, CAN_L pin 2, GND pin 3.
+250 kbit/s. **Only one 120 ohm terminator** so far; a second one is to be
+added (two in total, 60 ohm between CAN_H and CAN_L with power off). The
+adapters are chosen by device ID (`src/n2k_tools/bench.py`), not by channel
+number.
+
+| Script | Adapter | Does |
+|---|---|---|
+| `scripts/pcan_pair_test.py` | both | 10 frames each way, checks each one, prints both adapters' bus status |
+| `scripts/n2k_node.py` | PCAN-USB | NMEA 2000 node: address claim, product info, heartbeat; sends Vessel Heading (127250) every 1 s and Temperature (130312) every 2 s |
+| `scripts/n2k_sniff.py` | PCAN-USB FD | Live decode (Fast Packet reassembled), `--raw` for every frame, `--log FILE` for a YD RAW file, `--listen-only` for a real boat bus |
+
+Run the sniffer first, then the node, in two terminals:
+
+```
+.venv\Scripts\python.exe scripts\n2k_sniff.py --log captures\run1.txt
+.venv\Scripts\python.exe scripts\n2k_node.py --duration 30
+```
+
+On a two-node bench bus the sniffer must run in normal mode (the default):
+it acknowledges frames but never sends any. A listen-only adapter gives no
+ACK, and the node's frames would then fail.
+
+### Results (2026-11-28, one terminator)
+
+`pcan_pair_test.py`: 20/20 frames OK, both adapters' status OK.
+
+Sniffer (40 s) with the node running for 30 s, start of the output:
+
+```
+12:35:13.637  254 -> all  P6  PGN  59904 ISO Request                   pgn=60928
+12:35:14.648  100 -> all  P6  PGN  60928 ISO Address Claim             uniqueNumber=145788, manufacturerCode=Signal K, deviceInstanceLower=0, deviceInstanceUpper=0   <- before the switch to 2046
+12:35:14.933  100 -> all  P6  PGN 126996 Product Information           nmea2000Version=1.3, productCode=667, modelId=n2k-pc-tools test node, softwareVersionCode=n2k-pc-tools 0.1.0
+12:35:14.934  100 -> all  P2  PGN 127250 Vessel Heading                sid=0, heading=0 rad, reference=True
+12:35:14.935  100 -> all  P5  PGN 130312 Temperature                   sid=0, instance=0, source=Sea Temperature, actualTemperature=293.2 K
+12:35:15.638    0 -> all  P6  PGN  59904 ISO Request                   pgn=60928
+```
+
+End of the output:
+
+```
+sniffer: 70 frames, 51 messages, 0 error frames in 40.2 s; adapter status 0x0 (OK)
+  PGN  59904 from   0: 3
+  PGN  59904 from 254: 1
+  PGN  60928 from 100: 1
+  PGN 126996 from 100: 1
+  PGN 127250 from 100: 30
+  PGN 130312 from 100: 15
+```
+
+70 frames = 1 + 3 ISO Requests, 1 address claim, 20 Product Information
+(Fast Packet), 30 headings, 15 temperatures. The YD RAW log decodes back to
+exactly the same messages with `NMEA2000Decoder`.
+
 ## Things to know about `nmea2000`
 
 - **It remembers addresses.** `N2KDevice` saves its last claimed address and
@@ -97,15 +154,29 @@ frames, left out above).
   there next time. Every device that is not given its own
   `persistence_key` or `persistence_path` shares that one file. The demo
   gives each node its own temporary file.
-- **ISO Requests from address 0.** About two seconds after connecting, the
-  python-can client sends two ISO Requests (PGN 59904) with **source
-  address 0**, even though no node has claimed 0 (the last two `18EAFF00`
-  lines above). It does this to build its map of the network, and the
-  python-can client does not let you turn it off. On a bench bus that is
-  harmless. On a bus where a real device owns address 0 it would look like
-  that device sent them. Watch for it in stage 2, and report it upstream if
-  it matters.
-- **Manufacturer code.** `N2KDevice` defaults to 999, which the library
-  describes as a nonexistent manufacturer code. Keep that, or another code
-  meant for experiments, and never use a real manufacturer's code.
+- **ISO Requests from address 0.** After connecting, the python-can client
+  sends ISO Requests (PGN 59904) with **source address 0**, even though no
+  node has claimed 0. It does this to build its map of the network, and the
+  python-can client does not let you turn it off. Confirmed on the real bus
+  in stage 2: three of them, 2 s apart, starting 2 s after connecting. On a
+  bench bus that is harmless. On a bus where a real device owns address 0 it
+  would look like that device sent them. Report it upstream if it matters.
+- **Manufacturer code: this project uses 2046.** `N2KDevice` defaults to
+  999, which the library describes as a nonexistent manufacturer code, but
+  **canboat decodes 999 as "Signal K"**. canboat has no manufacturer for
+  2046, and ttlappalainen/NMEA2000 (the firmware's future stack) uses 2046 in
+  its examples. Decided 2026-11-28; set once as `MANUFACTURER_CODE` in
+  `src/n2k_tools/bench.py`, and the STM32 node will use the same code. Never
+  use a real manufacturer's code. Checked on the bus: the address claim
+  carries 2046, and the sniffer shows no manufacturer for it.
+- **The unique number is not remembered (library bug).** `N2KDevice` saves
+  it as `unique_number` but reads it back as `uniqueNumber`, so unless it is
+  passed in, every run picks a new random one and the node gets a new NAME.
+  On a real bus, other devices would then see a new device at each start.
+  `n2k_node.py` sets it explicitly (`NODE_UNIQUE_NUMBER = 1` in `bench.py`):
+  NAME `0xC0338200FFC00001` on every run. The STM32 node must use a
+  different unique number. Worth reporting upstream.
+- **`nmea2000-cli decode --file` prints nothing.** It decodes each line (they
+  appear in `parser.log`) but does not print the results. Decode files from
+  Python with `NMEA2000Decoder` instead, one line at a time.
 - It writes a `parser.log` in the current folder (ignored by git).

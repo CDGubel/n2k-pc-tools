@@ -23,6 +23,8 @@ import can
 
 from nmea2000 import N2KDevice, NMEA2000Decoder, NMEA2000Message
 
+from n2k_tools.bench import MANUFACTURER_CODE
+
 CHANNEL = "n2k-sim"      # any name; buses with the same name are connected
 BITRATE = 250_000
 
@@ -58,10 +60,12 @@ async def main() -> None:
     node_a = N2KDevice.for_python_can(
         "virtual", CHANNEL, client_options={"bitrate": BITRATE},
         persistence_path=Path(tmp.name) / "node_a.json",
+        manufacturer_code=MANUFACTURER_CODE,
         preferred_address=100, unique_number=1, model_id="sim node A")
     node_b = N2KDevice.for_python_can(
         "virtual", CHANNEL, client_options={"bitrate": BITRATE},
         persistence_path=Path(tmp.name) / "node_b.json",
+        manufacturer_code=MANUFACTURER_CODE,
         preferred_address=100, unique_number=2, model_id="sim node B")
 
     received: list[NMEA2000Message] = []
