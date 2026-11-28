@@ -160,7 +160,9 @@ exactly the same messages with `NMEA2000Decoder`.
   python-can client does not let you turn it off. Confirmed on the real bus
   in stage 2: three of them, 2 s apart, starting 2 s after connecting. On a
   bench bus that is harmless. On a bus where a real device owns address 0 it
-  would look like that device sent them. Report it upstream if it matters.
+  would look like that device sent them. All three also ask for PGN 60928,
+  although the code means to ask for 60928, 126996 and 126998. Reported as
+  [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109).
 - **Manufacturer code: this project uses 2046.** `N2KDevice` defaults to
   999, which the library describes as a nonexistent manufacturer code, but
   **canboat decodes 999 as "Signal K"**. canboat has no manufacturer for
@@ -175,7 +177,10 @@ exactly the same messages with `NMEA2000Decoder`.
   On a real bus, other devices would then see a new device at each start.
   `n2k_node.py` sets it explicitly (`NODE_UNIQUE_NUMBER = 1` in `bench.py`):
   NAME `0xC0338200FFC00001` on every run. The STM32 node must use a
-  different unique number. Worth reporting upstream.
+  different unique number. Reported as
+  [tomer-w/nmea2000#108](https://github.com/tomer-w/nmea2000/issues/108); keep
+  the explicit unique number even after a fix, so the NAME is fixed by this
+  project rather than by a saved file.
 - **`nmea2000-cli decode --file` prints nothing.** It decodes each line (they
   appear in `parser.log`) but does not print the results. Decode files from
   Python with `NMEA2000Decoder` instead, one line at a time.
