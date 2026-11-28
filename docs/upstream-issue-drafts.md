@@ -1,9 +1,15 @@
-# Draft issues for tomer-w/nmea2000
+# Issues reported to tomer-w/nmea2000
 
-To post at <https://github.com/tomer-w/nmea2000/issues/new>. Checked
-2026-11-28: no existing issue covers these (searched open and closed issues
-for `uniqueNumber`, `unique_number`, `seed_network_map`, `source 0`,
-`raw_value`).
+**Posted 2026-11-28:**
+
+| Issue | Upstream |
+|---|---|
+| 1. Unique number never reloaded | [tomer-w/nmea2000#108](https://github.com/tomer-w/nmea2000/issues/108) |
+| 2. `_seed_network_map`: source address 0, all requests for PGN 60928 | [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109) |
+
+The text below is what was posted. Before posting, no existing issue covered
+these (searched open and closed issues for `uniqueNumber`, `unique_number`,
+`seed_network_map`, `source 0`, `raw_value`).
 
 Line numbers are from the installed 2026.11.3 package.
 
