@@ -5,8 +5,10 @@ Windows PC tools for NMEA 2000 bench work, alongside the STM32 firmware in
 
 - a **sniffer**: live decode from a PEAK PCAN-USB, logging in Yacht Devices
   RAW (the same format the board's sniffer will produce);
-- a **test node**: an NMEA 2000 device on the PC that checks the board's
-  address claim, heartbeat and product information;
+- a **test node**: an NMEA 2000 device on the PC;
+- a **node checker**: PASS/FAIL checks of the board's address claim,
+  product information, PGN list, NAKs, heartbeat and address-conflict
+  handling;
 - later, if still needed, a **GUI**.
 
 Personal, non-commercial bench project. Not NMEA 2000 certified. Never
@@ -43,7 +45,7 @@ Check that the PCAN adapters are visible (nothing is opened):
 |---|---|---|---|
 | 1 | Install; decode frames offline; simulated two-node bus | Nothing | **done** (2026-11-28) |
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
-| 3 | Test node: `N2KDevice` on the PC against the board's node firmware | Board at phase 4 | |
+| 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28); the board waits for its transceiver |
 | 4 | GUI | Stages 2 and 3 | |
 
 ## Stage 1: what works
@@ -147,7 +149,112 @@ sniffer: 70 frames, 51 messages, 0 error frames in 40.2 s; adapter status 0x0 (O
 (Fast Packet), 30 headings, 15 temperatures. The YD RAW log decodes back to
 exactly the same messages with `NMEA2000Decoder`.
 
+## Stage 3: the node checker
+
+`scripts/n2k_check_node.py` checks a node from the PC and prints PASS or FAIL
+for each check. It is made for the STM32 node (firmware phase 4), and works
+on any node. It sends raw frames through python-can, not through
+`N2KDevice`, so every request comes from its own claimed address (see #109
+below).
+
+| # | Check |
+|---|---|
+| 1 | The target answers a request for Address Claim. Picked by NAME (manufacturer 2046 and `--unique`, default 2 = the board) or by `--address` |
+| 2 | Nobody contests the checker's own address (90, or the next one not heard on the bus) |
+| 3 | Product Information (126996): requested, reassembled from Fast Packet, 134 bytes; its fields are printed |
+| 4 | The transmit PGN list (126464) contains `--expect-pgn` (default 127250) |
+| 5 | A request for a PGN the node does not send (`--nak-pgn`, default 129025) gets a NAK (59392) |
+| 6 | `--expect-pgn` arrives about once a second, with the SID counting up |
+| 7 | (`--heartbeat`) A heartbeat (126993) within 65 s |
+| 8 | (`--conflict`) The checker claims the node's address; the node must move to another one. Always last |
+
+The checker's NAME (unique number 10, `TESTER_UNIQUE_NUMBER` in `bench.py`)
+has the arbitrary-address-capable bit at 0. That makes it lower than the
+NAME of any node with the bit at 1 (both libraries set it), so the checker
+wins every address contest. Bench use only.
+
+Against the board, once it is on the bus (checker on the PCAN-USB):
+
+```
+.venv\Scripts\python.exe scripts\n2k_check_node.py --heartbeat --conflict --log captures\check_board.txt
+```
+
+Against the PC node, which already uses the PCAN-USB (checker on the
+PCAN-USB FD):
+
+```
+.venv\Scripts\python.exe scripts\n2k_node.py --duration 110
+.venv\Scripts\python.exe scripts\n2k_check_node.py --adapter sniffer --unique 1 --heartbeat --conflict --log captures\check_pc_node.txt
+```
+
+The exit code is 0 when every check passes, 1 otherwise. `-v` prints every
+frame.
+
+### Results against the PC node (2026-11-28, two PCANs, one terminator)
+
+First run, on a python-can `virtual` bus against an `N2KDevice`: 7 passed,
+1 failed. Check 4 failed because `N2KDevice` lists only its
+network-management PGNs unless `transmit_pgns` is given. `n2k_node.py` now
+passes `transmit_pgns=[127250, 130312]`.
+
+Then on the real bus, `n2k_node.py` on the PCAN-USB, the checker on the
+PCAN-USB FD:
+
+```
+Answers to the request from address 254: [100]
+Checker claimed address 90, NAME 0x40328200FFC0000A (unique 10, manufacturer 2046, function 130, class 25, instance 0)
+Nodes on the bus (1):
+  100  0xC0338200FFC00001 (unique 1, manufacturer 2046, function 130, class 25, instance 0)
+[PASS] 1 target found (manufacturer 2046, unique number 1): address 100
+[PASS] 2 checker address not contested
+      length               134
+      n2k_version          1300
+      product_code         667
+      model_id             n2k-pc-tools test node
+      software_version     n2k-pc-tools 0.1.0
+      model_version        0.1
+      serial_code          1
+      certification_level  0
+      load_equivalency     1
+[PASS] 3 Product Information (126996): 134 bytes, model 'n2k-pc-tools test node'
+      transmit list [59392, 59904, 60928, 126208, 126464, 126993, 126996, 126998, 127250, 130312]
+      receive list  [59904, 60928, 126208]
+[PASS] 4 transmit list (126464) contains 127250
+[PASS] 5 NAK (59392) for a request for 129025: answers [(1, 129025)]
+Listening 5 s for PGN 127250 from 100 ...
+[PASS] 6 PGN 127250 about once a second, SID counting up: 5 in 5 s, SIDs [8, 9, 10, 11, 12]
+      headings (deg) [80.0, 90.0, 100.0, 110.0, 120.0]
+Waiting up to 65 s for a heartbeat ...
+[PASS] 7 heartbeat (126993): interval 60000 ms
+Checker claims the node's address 100 with its lower NAME ...
+[PASS] 8 node moves to a new address after losing a conflict: claimed 101
+
+RESULT PASS: 8 passed, 0 failed
+```
+
+The "answer" from 100 to the request from 254 was not an answer. The node
+had started 5 s earlier, alone on the bus. With no other adapter active,
+nothing acknowledged its frames, so they waited in its adapter (the node
+printed "an error counter reached the 'heavy'/'warning' limit" six times).
+When the checker opened the second adapter, they all went out within 16 ms:
+the node's own start-up request, its claim, its Product Information and the
+first headings. The node answered only the request from address 90 (see the
+next section). To avoid the burst, start `n2k_sniff.py` before the node.
+
 ## Things to know about `nmea2000`
+
+- **It ignores everything from an address without a claimed NAME,
+  including requests from the null address 254.** The decoder drops such
+  messages ("No ISO name found for source 254 ... Skipping the message for
+  now" in its debug log). ISO 11783-5 lets a device that has not claimed an
+  address yet ask for Address Claims from 254, and `N2KDevice` itself
+  sends such a request at start-up, but it never answers one. Seen on a
+  `virtual` bus: requests from 254, 90 and 0 all went unanswered until the
+  sender had claimed an address. `n2k_check_node.py` asks from 254 first and
+  then again from its own address. Not reported upstream yet.
+- **The PGN list holds only network-management PGNs unless told.** Pass
+  `transmit_pgns=[...]` (and `receive_pgns=[...]`) to `N2KDevice`; other
+  devices ask for this list (PGN 126464).
 
 - **It remembers addresses.** `N2KDevice` saves its last claimed address and
   unique number in `%USERPROFILE%\.nmea2000\default.json` and starts from

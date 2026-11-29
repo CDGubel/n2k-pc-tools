@@ -52,6 +52,8 @@ async def main(duration: float, preferred_address: int) -> None:
         model_id="n2k-pc-tools test node",
         model_version="0.1",
         software_version_code="n2k-pc-tools 0.1.0",
+        # Announced in the node's PGN list (126464); other devices ask for it.
+        transmit_pgns=[127250, 130312],
     )
 
     received = 0

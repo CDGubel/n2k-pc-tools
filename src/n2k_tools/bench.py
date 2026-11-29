@@ -22,6 +22,12 @@ MANUFACTURER_CODE = 2046
 # The STM32 node must use a different one.
 NODE_UNIQUE_NUMBER = 1
 
+# The node checker (scripts/n2k_check_node.py) claims an address of its own
+# with this unique number. The STM32 node uses 2; the loopback self-test's
+# simulated peer uses 3.
+TESTER_UNIQUE_NUMBER = 10
+TESTER_PREFERRED_ADDRESS = 90
+
 # Adapters, by PEAK device ID (set in PCAN-View), so plug-in order does not
 # matter. The channel names are only a starting point: with device_id given,
 # python-can picks the adapter by ID.
