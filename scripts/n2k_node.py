@@ -65,6 +65,21 @@ async def main(duration: float, preferred_address: int) -> None:
 
     node.set_receive_callback(on_receive)
 
+    async def send(message: NMEA2000Message) -> bool:
+        """Send, first waiting for an address if the node has just lost its own.
+
+        After losing an address contest, N2KDevice takes about 250 ms to claim
+        a new one, and send() raises RuntimeError in between.
+        """
+        if not node.ready:
+            print("node: lost its address, claiming a new one ...")
+            if not await node.wait_ready(timeout=10):
+                print("node: no address after 10 s, message not sent")
+                return False
+            print(f"node: address {node.address} claimed")
+        await node.send(message)
+        return True
+
     await node.start()
     try:
         print(f"node: claiming an address (preferred {node.preferred_address}) ...")
@@ -81,8 +96,8 @@ async def main(duration: float, preferred_address: int) -> None:
             deg = (tick * 10) % 360
             set_field(heading, "heading", round(math.radians(deg), 4))
             heading.source = 0
-            await node.send(heading)
-            print(f"  node tx | PGN 127250 Vessel Heading {deg:3d} deg  (SID {sid})")
+            if await send(heading):
+                print(f"  node tx | PGN 127250 Vessel Heading {deg:3d} deg  (SID {sid})")
 
             if tick % 2 == 0:
                 temp = decoder.decode(TEMPERATURE_RAW)
@@ -90,8 +105,8 @@ async def main(duration: float, preferred_address: int) -> None:
                 kelvin = round(293.15 + 0.5 * math.sin(tick / 5), 2)
                 set_field(temp, "actualTemperature", kelvin)
                 temp.source = 0
-                await node.send(temp)
-                print(f"  node tx | PGN 130312 Temperature {kelvin - 273.15:5.2f} C  (SID {sid})")
+                if await send(temp):
+                    print(f"  node tx | PGN 130312 Temperature {kelvin - 273.15:5.2f} C  (SID {sid})")
 
             sid = (sid + 1) % 253
             tick += 1
