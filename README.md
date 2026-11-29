@@ -280,6 +280,55 @@ the node's own start-up request, its claim, its Product Information and the
 first headings. The node answered only the request from address 90 (see the
 next section). To avoid the burst, start `n2k_sniff.py` before the node.
 
+### Again with nmea2000 2026.11.4 (2026-11-29, two PCANs, one terminator)
+
+Same commands (node for 110 s, then the checker on the PCAN-USB FD):
+
+```
+Answers to the request from address 254: [100]
+Checker claimed address 90, NAME 0x40328200FFC0000A (unique 10, manufacturer 2046, function 130, class 25, instance 0)
+Nodes on the bus (1):
+  100  0xC0338200FFC00001 (unique 1, manufacturer 2046, function 130, class 25, instance 0)
+[PASS] 1 target found (manufacturer 2046, unique number 1): address 100
+[PASS] 2 checker address not contested
+[PASS] 3 Product Information (126996): 134 bytes, model 'n2k-pc-tools test node'
+[PASS] 4 transmit list (126464) contains 127250
+[PASS] 5 NAK (59392) for a request for 129025: answers [(1, 129025)]
+[PASS] 6 PGN 127250 about once a second, SID counting up: 5 in 5 s, SIDs [18, 19, 20, 21, 22]
+[PASS] 7 heartbeat (126993): interval 60000 ms
+[PASS] 8 node moves to a new address after losing a conflict: claimed 101
+
+RESULT PASS: 8 passed, 0 failed
+```
+
+The Product Information fields and PGN lists were the same as above. The
+"answer" from 100 to the request from 254 was again the node's own start-up
+traffic: the node printed "Bus error" every second until about SID 15, when
+the checker opened the second adapter, and none after.
+
+The node crashed after check 8, at SID 59:
+`RuntimeError: Device has not claimed an address yet`. After losing address
+100 to the checker, `N2KDevice` takes about 250 ms to claim a new one (101
+here), and `send()` raises an error in between; a heading send fell into
+that gap (on 2026-11-28 none did). Not a library change: 2026.11.3 does the
+same. `n2k_node.py` now waits for the new address before sending. Re-run on
+the PCANs with the fix (checker again 8 passed, 0 failed), the node printed:
+
+```
+  node tx | PGN 127250 Vessel Heading 230 deg  (SID 59)
+node: lost its address, claiming a new one ...
+node: address 101 claimed
+  node tx | PGN 127250 Vessel Heading 240 deg  (SID 60)
+```
+
+and ran on to the end (`node: done, 110 heading frames sent`). Its "Bus
+error" lines after check 8 are expected: the checker has exited, so the
+node is alone on the bus again.
+
+The same day, a 110 s run of the node with the sniffer (no checker) showed
+188 frames, 0 error frames, a heartbeat 60 s after the claim, and no
+requests from address 0.
+
 ## Things to know about `nmea2000`
 
 - **It ignores everything from an address without a claimed NAME,
@@ -290,9 +339,8 @@ next section). To avoid the burst, start `n2k_sniff.py` before the node.
   sends such a request at start-up, but it never answers one. Seen on a
   `virtual` bus: requests from 254, 90 and 0 all went unanswered until the
   sender had claimed an address. `n2k_check_node.py` asks from 254 first and
-  then again from its own address. Still so in 2026.11.4. Drafted as
-  issue 3 in [docs/upstream-issue-drafts.md](docs/upstream-issue-drafts.md),
-  not posted yet.
+  then again from its own address. Still so in 2026.11.4. Reported as
+  [tomer-w/nmea2000#112](https://github.com/tomer-w/nmea2000/issues/112).
 - **The PGN list holds only network-management PGNs unless told.** Pass
   `transmit_pgns=[...]` (and `receive_pgns=[...]`) to `N2KDevice`; other
   devices ask for this list (PGN 126464).

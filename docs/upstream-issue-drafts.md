@@ -1,19 +1,20 @@
 # Issues reported to tomer-w/nmea2000
 
-**Posted 2026-11-28:**
+Issues 1 and 2 were posted on 2026-11-28, issue 3 on 2026-11-29.
 
 | Issue | Upstream | Fix |
 |---|---|---|
 | 1. Unique number never reloaded | [tomer-w/nmea2000#108](https://github.com/tomer-w/nmea2000/issues/108) | [#110](https://github.com/tomer-w/nmea2000/pull/110), released in 2026.11.4 |
 | 2. `_seed_network_map`: source address 0, all requests for PGN 60928 | [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109) | [#111](https://github.com/tomer-w/nmea2000/pull/111), released in 2026.11.4 |
-
-Issue 3 below is a draft and has not been posted.
+| 3. Messages from addresses without a NAME are dropped, requests from 254 included | [tomer-w/nmea2000#112](https://github.com/tomer-w/nmea2000/issues/112) | open |
 
 The text below is what was posted. Before posting, no existing issue covered
-these (searched open and closed issues for `uniqueNumber`, `unique_number`,
-`seed_network_map`, `source 0`, `raw_value`).
+these. For issues 1 and 2 we searched open and closed issues for
+`uniqueNumber`, `unique_number`, `seed_network_map`, `source 0` and
+`raw_value`. For issue 3 we searched for `ISO name`, `network map`,
+`build_network_map`, `null address`, `254` and `Skipping the message`.
 
-Line numbers are from the installed 2026.11.3 package.
+Line numbers in issues 1 and 2 are from the installed 2026.11.3 package.
 
 ---
 
@@ -178,7 +179,7 @@ and PCAN-USB FD at 250 kbit/s.
 
 ---
 
-## Issue 3 (draft, not posted)
+## Issue 3
 
 **Title:** `N2KDevice` ignores messages from addresses without a claimed NAME, so it never answers a request for Address Claim from the null address 254
 
