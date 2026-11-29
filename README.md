@@ -162,7 +162,8 @@ exactly the same messages with `NMEA2000Decoder`.
   bench bus that is harmless. On a bus where a real device owns address 0 it
   would look like that device sent them. All three also ask for PGN 60928,
   although the code means to ask for 60928, 126996 and 126998. Reported as
-  [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109).
+  [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109);
+  explained in detail [below](#the-iso-requests-from-address-0-in-detail-issue-109).
 - **Manufacturer code: this project uses 2046.** `N2KDevice` defaults to
   999, which the library describes as a nonexistent manufacturer code, but
   **canboat decodes 999 as "Signal K"**. canboat has no manufacturer for
@@ -185,3 +186,92 @@ exactly the same messages with `NMEA2000Decoder`.
   appear in `parser.log`) but does not print the results. Decode files from
   Python with `NMEA2000Decoder` instead, one line at a time.
 - It writes a `parser.log` in the current folder (ignored by git).
+
+## The ISO Requests from address 0 in detail (issue #109)
+
+### What an ISO Request is
+
+An **ISO Request** (PGN 59904) is a short message that means "whoever has
+PGN X, please send it now". It is normally sent to everyone (destination
+255), and every device that has PGN X answers.
+
+The library uses requests to build a list of the devices on the bus. About
+2 s after connecting, its python-can client sends three of them, 2 s apart:
+
+| Request | Asks for | Meaning |
+|---|---|---|
+| 1 | PGN 60928, Address Claim | "Who is on the bus?" |
+| 2 | PGN 126996, Product Information | "What are you?" (model, software version) |
+| 3 | PGN 126998, Configuration Information | "How are you set up?" |
+
+### The frame on the bus
+
+All three requests were identical on the bus:
+
+```
+18EAFF00  00 EE 00
+```
+
+The 29-bit ID `18EAFF00`:
+
+| Part | Value | Meaning |
+|---|---|---|
+| Priority | 6 | Normal priority |
+| PDU format | `EA` | PGN 59904, ISO Request |
+| Destination | `FF` | Everyone (255) |
+| **Source** | **`00`** | **Sent "from address 0"** |
+
+The 3 data bytes are the requested PGN, low byte first: `00 EE 00` =
+0x00EE00 = **60928**. Correct second and third requests would carry
+`14 F0 01` (126996) and `16 F0 01` (126998).
+
+### Problem 1: the wrong sender address
+
+Every NMEA 2000 frame carries its sender's address in the last byte of its
+ID, and a device may only send from an address it has claimed. The one
+exception: before claiming, a device may ask "who is on the bus?" from the
+null address 254.
+
+The stage 2 capture shows the library getting this right once, then wrong:
+
+```
+12:35:13.637  src 254  ISO Request pgn=60928   <- address-claim logic: correct, from 254
+12:35:14.648  src 100  ISO Address Claim       <- the PC node claims address 100
+12:35:15.638  src   0  ISO Request pgn=60928   <- network-map code: wrong, should be from 100
+12:35:17.638  src   0  ISO Request pgn=60928
+12:35:19.639  src   0  ISO Request pgn=60928
+```
+
+The network-map code (`_seed_network_map` in `ioclient.py`) builds its
+request with source 0 written into it, and sends it directly through the
+client, without using the address the node claimed. Nobody owns address 0 on
+our bench. On a boat, address 0 may belong to a real device, and then:
+
+- any bus monitor shows these requests as coming from that device;
+- a device that cannot answer a request replies with a "not available"
+  acknowledgement sent to the requester's address, so that reply goes to the
+  real device at address 0, which never asked.
+
+### Problem 2: all three requests ask for the same PGN
+
+The first request is built from a text template in which the requested PGN
+appears twice, as `value` and as `raw_value`, both 60928. For the second and
+third requests the code changes only `value`. The encoder builds the frame
+from `raw_value`, so all three still ask for 60928.
+
+So the library asks "who is on the bus?" three times and never asks for
+product or configuration information, and its device list ends up less
+complete than intended. Mostly harmless, just pointless traffic.
+
+`n2k_node.py` ran into the same behaviour: changing only the heading's
+`value` left the frame unchanged. That is why its `set_field()` sets both.
+
+### What it means for this project
+
+- **Reading captures:** the `src 0` requests come from this PC library, not
+  from a device at address 0, and not from the board. The board's sniffer
+  (firmware phase 3) will see them too; they are not a firmware bug.
+- **The board's node (firmware phase 4):** it should answer these requests
+  with its own address claim. That is correct behaviour, and a good test.
+- **On a real boat bus:** do not run the PC node until #109 is fixed. On a
+  bench bus with only our own devices, it is harmless.
