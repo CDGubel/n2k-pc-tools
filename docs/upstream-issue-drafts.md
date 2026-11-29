@@ -2,10 +2,12 @@
 
 **Posted 2026-11-28:**
 
-| Issue | Upstream |
-|---|---|
-| 1. Unique number never reloaded | [tomer-w/nmea2000#108](https://github.com/tomer-w/nmea2000/issues/108) |
-| 2. `_seed_network_map`: source address 0, all requests for PGN 60928 | [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109) |
+| Issue | Upstream | Fix |
+|---|---|---|
+| 1. Unique number never reloaded | [tomer-w/nmea2000#108](https://github.com/tomer-w/nmea2000/issues/108) | [#110](https://github.com/tomer-w/nmea2000/pull/110), released in 2026.11.4 |
+| 2. `_seed_network_map`: source address 0, all requests for PGN 60928 | [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109) | [#111](https://github.com/tomer-w/nmea2000/pull/111), released in 2026.11.4 |
+
+Issue 3 below is a draft and has not been posted.
 
 The text below is what was posted. Before posting, no existing issue covered
 these (searched open and closed issues for `uniqueNumber`, `unique_number`,
@@ -173,3 +175,132 @@ editing decoded ones.
 
 nmea2000 2026.11.3, python-can 4.6.1, Python 3.13, Windows 11, PEAK PCAN-USB
 and PCAN-USB FD at 250 kbit/s.
+
+---
+
+## Issue 3 (draft, not posted)
+
+**Title:** `N2KDevice` ignores messages from addresses without a claimed NAME, so it never answers a request for Address Claim from the null address 254
+
+**Body:**
+
+### Summary
+
+`N2KDevice` turns on `build_network_map`. With it on, for the first 10
+minutes after start the decoder drops every message whose source address has
+no ISO NAME on record yet. That includes ISO Requests (PGN 59904) from the
+null address 254, which are how a device that has not claimed an address yet
+asks for Address Claims. So an `N2KDevice` never answers them, and a new
+device on the bus does not learn that the `N2KDevice` is there.
+
+`N2KDevice` itself sends this request from 254 at start-up, and since #111
+the network-map seeding sends it from 254 too. So two `N2KDevice` nodes on
+one bus do not answer each other's requests for Address Claim.
+
+### Where
+
+`nmea2000/decoder.py` (2026.11.4, unchanged from 2026.11.3), in
+`NMEA2000Decoder._decode`:
+
+```python
+source_iso_name = self.source_to_iso_name.get(source_id, None)
+if source_iso_name is None and self.build_network_map:
+    if self.started_at > datetime.now() - timedelta(minutes=10):
+        logger.debug(
+            "No ISO name found for source %s in PGN id %s. Skipping the message for now.", ...)
+        return None
+```
+
+and `nmea2000/device.py`, at the end of the client options:
+
+```python
+options["build_network_map"] = True
+```
+
+The message never reaches `N2KDevice._handle_iso_request`, which would
+answer it.
+
+### To reproduce
+
+On the `virtual` interface: start an `N2KDevice`, then send a request for
+PGN 60928 from 254 with a plain python-can bus on the same channel.
+
+```python
+import asyncio, logging
+import can
+from nmea2000 import N2KDevice
+
+logging.basicConfig(level=logging.WARNING)
+logging.getLogger("nmea2000.decoder").setLevel(logging.DEBUG)
+
+def req(source, pgn=60928):
+    # ISO Request (59904), priority 6, to broadcast
+    return can.Message(arbitration_id=(6 << 26) | (0xEAFF << 8) | source,
+                       data=pgn.to_bytes(3, "little"), is_extended_id=True)
+
+async def main():
+    dev = N2KDevice.for_python_can("virtual", "repro254", preferred_address=100,
+                                   unique_number=1, manufacturer_code=2046)
+    tester = can.Bus(interface="virtual", channel="repro254")
+    await dev.start()
+    await dev.wait_ready(timeout=10)
+    print(f"device claimed address {dev.address}")
+    while tester.recv(0.1) is not None:   # drain start-up traffic
+        pass
+
+    async def ask(source, label):
+        tester.send(req(source))
+        await asyncio.sleep(0.5)
+        answers = []
+        while (m := tester.recv(0)) is not None:
+            if ((m.arbitration_id >> 8) & 0x3FF00) == 0xEE00:
+                answers.append(f"{m.arbitration_id:08X}")
+        print(f"request for 60928 from {label}: "
+              f"{'answered ' + ' '.join(answers) if answers else 'no answer'}")
+
+    await ask(254, "254 (null address)")
+    await ask(90, "90 (no claim sent)")
+    # claim 90 with a NAME, then ask again
+    name = (1 << 63) | (4 << 60) | (25 << 49) | (130 << 40) | (2046 << 21) | 10
+    tester.send(can.Message(arbitration_id=(6 << 26) | (0xEEFF << 8) | 90,
+                            data=name.to_bytes(8, "little"), is_extended_id=True))
+    await asyncio.sleep(0.5)
+    while tester.recv(0) is not None:
+        pass
+    await ask(90, "90 (after its Address Claim)")
+    tester.shutdown()
+    await dev.close()
+
+asyncio.run(main())
+```
+
+Output with 2026.11.4 (INFO lines removed; 2026.11.3 gives the same):
+
+```
+DEBUG:nmea2000.decoder:No ISO name found for source 254 in PGN id 59904. Skipping the message for now.
+DEBUG:nmea2000.decoder:No ISO name found for source 90 in PGN id 59904. Skipping the message for now.
+device claimed address 100
+request for 60928 from 254 (null address): no answer
+request for 60928 from 90 (no claim sent): no answer
+request for 60928 from 90 (after its Address Claim): answered 18EEFF64
+```
+
+### Expected
+
+An `N2KDevice` answers a request for PGN 60928 from any source, including
+254. ISO 11783-5 uses this request from the null address so that a device
+can find out which addresses are taken before it claims one.
+
+### Suggested fix
+
+Let ISO Requests (59904) through the "no ISO name" check, at least those from
+254 and those asking for 60928, as Address Claims (60928) already are. A
+source of 254 can never have a NAME, so it could always be let through.
+
+It may also be worth deciding whether other requests from an address without
+a known NAME should be answered rather than dropped for 10 minutes.
+
+### Environment
+
+nmea2000 2026.11.4 and 2026.11.3, python-can 4.6.1, Python 3.13, Windows 11,
+`virtual` interface.
