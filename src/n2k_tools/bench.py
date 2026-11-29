@@ -15,11 +15,11 @@ BITRATE = 250_000
 # code. The STM32 node will use the same value.
 MANUFACTURER_CODE = 2046
 
-# Unique number (21 bits) in the PC test node's NAME. Set explicitly because
-# nmea2000 2026.11.3 saves it as "unique_number" but reads "uniqueNumber",
-# so without this the node gets a new random one, and a new NAME, every run
-# (reported as https://github.com/tomer-w/nmea2000/issues/108).
-# The STM32 node must use a different one.
+# Unique number (21 bits) in the PC test node's NAME. Set here, not left to
+# N2KDevice, so the NAME is the same on every PC and after the saved file in
+# %USERPROFILE%\.nmea2000 is deleted: the node checker finds this node with
+# --unique 1. (N2KDevice would otherwise pick a random one and, since
+# nmea2000 2026.11.4, remember it.) The STM32 node must use a different one.
 NODE_UNIQUE_NUMBER = 1
 
 # The node checker (scripts/n2k_check_node.py) claims an address of its own
