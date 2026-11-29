@@ -4,8 +4,9 @@ Made for the STM32 node (h723zg-n2k, Phase 4), and works on any node,
 for example the PC node (scripts/n2k_node.py).
 
 The checker talks to the bus frame by frame, not through N2KDevice, so every
-frame it sends is under its control: its requests come from its own claimed
-address (N2KDevice sends some from address 0, tomer-w/nmea2000#109).
+frame it sends is under its control: when it sends its requests, which
+address it sends them from, and the NAME it claims with (one that wins every
+address contest, for check 8).
 
   1. Find the nodes: ISO Request for Address Claim from the null address
      (254); claim an address for the checker (90, or the next one not heard

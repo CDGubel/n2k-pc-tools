@@ -67,24 +67,27 @@ nodes that both want address 100, plus a raw sniffer, on a python-can
 .venv\Scripts\python.exe scripts\sim_bus_demo.py
 ```
 
-Output (product-information frames left out):
+Output with nmea2000 2026.11.4, 2026-11-29 (product-information frames left
+out):
 
 ```
 Starting two nodes that both want address 100 ...
-  sniffer | 11:00:07.468 R 18EAFFFE 00 EE 00   (PGN 59904, src 254)
-  sniffer | 11:00:07.468 R 18EAFFFE 00 EE 00   (PGN 59904, src 254)
-  sniffer | 11:00:08.483 R 18EEFF64 01 00 E0 7C 00 82 33 C0   (PGN 60928, src 100)
-  sniffer | 11:00:08.483 R 18EEFF64 02 00 E0 7C 00 82 33 C0   (PGN 60928, src 100)
-  sniffer | 11:00:08.483 R 18EEFF64 01 00 E0 7C 00 82 33 C0   (PGN 60928, src 100)
-  sniffer | 11:00:08.483 R 18EEFF65 02 00 E0 7C 00 82 33 C0   (PGN 60928, src 101)
+  sniffer | 11:10:44.411 R 18EAFFFE 00 EE 00   (PGN 59904, src 254)
+  sniffer | 11:10:44.412 R 18EAFFFE 00 EE 00   (PGN 59904, src 254)
+  sniffer | 11:10:45.427 R 18EEFF64 01 00 C0 FF 00 82 33 C0   (PGN 60928, src 100)
+  sniffer | 11:10:45.427 R 18EEFF64 02 00 C0 FF 00 82 33 C0   (PGN 60928, src 100)
+  sniffer | 11:10:45.427 R 18EEFF64 01 00 C0 FF 00 82 33 C0   (PGN 60928, src 100)
+  sniffer | 11:10:45.427 R 18EEFF65 02 00 C0 FF 00 82 33 C0   (PGN 60928, src 101)
 Node A claimed address 100, node B claimed address 101
 Node A sends Vessel Heading (PGN 127250) ...
-  sniffer | 11:00:09.263 R 09F11264 01 5C 3D FF 7F FF 7F FC   (PGN 127250, src 100)
-  sniffer | 11:00:09.470 R 18EAFF00 00 EE 00   (PGN 59904, src 0)
-  sniffer | 11:00:09.470 R 18EAFF00 00 EE 00   (PGN 59904, src 0)
+  sniffer | 11:10:46.197 R 09F11264 01 5C 3D FF 7F FF 7F FC   (PGN 127250, src 100)
 Node B received PGN 127250 'Vessel Heading' from address 100: {'heading': 1.5708, 'reference': 'True'}
 RESULT: PASS
 ```
+
+With 2026.11.3 the same run also showed ISO Requests from address 0 after
+the heading (`18EAFF00 00 EE 00`, issue #109 below). 2026.11.4 no longer
+sends them.
 
 Reading it: both nodes ask who is on the bus (ISO Request for PGN 60928, from
 the null address 254), both claim address 100, node A has the lower NAME
@@ -118,7 +121,10 @@ On a two-node bench bus the sniffer must run in normal mode (the default):
 it acknowledges frames but never sends any. A listen-only adapter gives no
 ACK, and the node's frames would then fail.
 
-### Results (2026-11-28, one terminator)
+### Results (2026-11-28, one terminator, nmea2000 2026.11.3)
+
+Measured with nmea2000 2026.11.3. The three ISO Requests from address 0 in
+it (issue #109) are gone with 2026.11.4: see the next section.
 
 `pcan_pair_test.py`: 20/20 frames OK, both adapters' status OK.
 
@@ -149,13 +155,46 @@ sniffer: 70 frames, 51 messages, 0 error frames in 40.2 s; adapter status 0x0 (O
 (Fast Packet), 30 headings, 15 temperatures. The YD RAW log decodes back to
 exactly the same messages with `NMEA2000Decoder`.
 
+### Again with nmea2000 2026.11.4 (2026-11-29, one terminator)
+
+Same set-up and commands (sniffer started first, node for 30 s). Start of
+the sniffer output:
+
+```
+12:27:17.262  254 -> all  P6  PGN  59904 ISO Request                   pgn=60928
+12:27:18.277  100 -> all  P6  PGN  60928 ISO Address Claim             uniqueNumber=1, deviceInstanceLower=0, deviceInstanceUpper=0, deviceFunction=PC Gateway
+12:27:18.549  100 -> all  P6  PGN 126996 Product Information           nmea2000Version=1.3, productCode=667, modelId=n2k-pc-tools test node, softwareVersionCode=n2k-pc-tools 0.1.0
+12:27:18.549  100 -> all  P2  PGN 127250 Vessel Heading                sid=0, heading=0 rad, reference=True
+12:27:18.550  100 -> all  P5  PGN 130312 Temperature                   sid=0, instance=0, source=Sea Temperature, actualTemperature=293.2 K
+```
+
+End of the output:
+
+```
+sniffer: 67 frames, 48 messages, 0 error frames in 90.8 s; adapter status 0x0 (OK)
+  PGN  59904 from 254: 1
+  PGN  60928 from 100: 1
+  PGN 126996 from 100: 1
+  PGN 127250 from 100: 30
+  PGN 130312 from 100: 15
+```
+
+67 frames: the same as before less the three ISO Requests from address 0.
+The node printed no bus errors.
+
+Both scripts must run at the same time, in two windows: start the sniffer,
+leave it running, then start the node. The sniffer is the node's only
+partner on this bus. Without it nothing acknowledges the node's frames, and
+the node prints "Bus error: an error counter reached the 'heavy'/'warning'
+limit" every second.
+
 ## Stage 3: the node checker
 
 `scripts/n2k_check_node.py` checks a node from the PC and prints PASS or FAIL
 for each check. It is made for the STM32 node (firmware phase 4), and works
 on any node. It sends raw frames through python-can, not through
-`N2KDevice`, so every request comes from its own claimed address (see #109
-below).
+`N2KDevice`, so it controls every frame it sends: which address its requests
+come from, and the NAME it claims with.
 
 | # | Check |
 |---|---|
@@ -251,7 +290,9 @@ next section). To avoid the burst, start `n2k_sniff.py` before the node.
   sends such a request at start-up, but it never answers one. Seen on a
   `virtual` bus: requests from 254, 90 and 0 all went unanswered until the
   sender had claimed an address. `n2k_check_node.py` asks from 254 first and
-  then again from its own address. Not reported upstream yet.
+  then again from its own address. Still so in 2026.11.4. Drafted as
+  issue 3 in [docs/upstream-issue-drafts.md](docs/upstream-issue-drafts.md),
+  not posted yet.
 - **The PGN list holds only network-management PGNs unless told.** Pass
   `transmit_pgns=[...]` (and `receive_pgns=[...]`) to `N2KDevice`; other
   devices ask for this list (PGN 126464).
@@ -261,16 +302,17 @@ next section). To avoid the burst, start `n2k_sniff.py` before the node.
   there next time. Every device that is not given its own
   `persistence_key` or `persistence_path` shares that one file. The demo
   gives each node its own temporary file.
-- **ISO Requests from address 0.** After connecting, the python-can client
-  sends ISO Requests (PGN 59904) with **source address 0**, even though no
-  node has claimed 0. It does this to build its map of the network, and the
-  python-can client does not let you turn it off. Confirmed on the real bus
-  in stage 2: three of them, 2 s apart, starting 2 s after connecting. On a
-  bench bus that is harmless. On a bus where a real device owns address 0 it
-  would look like that device sent them. All three also ask for PGN 60928,
-  although the code means to ask for 60928, 126996 and 126998. Reported as
-  [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109);
-  explained in detail [below](#the-iso-requests-from-address-0-in-detail-issue-109).
+- **ISO Requests from address 0: fixed in 2026.11.4.** Up to 2026.11.3,
+  the python-can client sent three ISO Requests (PGN 59904) from **source
+  address 0**, an address it had not claimed, all asking for PGN 60928.
+  Reported as
+  [tomer-w/nmea2000#109](https://github.com/tomer-w/nmea2000/issues/109),
+  fixed by [#111](https://github.com/tomer-w/nmea2000/pull/111). Since
+  2026.11.4 `N2KDevice` turns these requests off (its address claim already
+  asks who is on the bus), and a plain python-can client sends only one, from
+  254. This project needs 2026.11.4 or later (`pyproject.toml`). The old
+  behaviour is explained [below](#the-iso-requests-from-address-0-in-detail-issue-109),
+  because older captures show it.
 - **Manufacturer code: this project uses 2046.** `N2KDevice` defaults to
   999, which the library describes as a nonexistent manufacturer code, but
   **canboat decodes 999 as "Signal K"**. canboat has no manufacturer for
@@ -279,22 +321,23 @@ next section). To avoid the burst, start `n2k_sniff.py` before the node.
   `src/n2k_tools/bench.py`, and the STM32 node will use the same code. Never
   use a real manufacturer's code. Checked on the bus: the address claim
   carries 2046, and the sniffer shows no manufacturer for it.
-- **The unique number is not remembered (library bug).** `N2KDevice` saves
-  it as `unique_number` but reads it back as `uniqueNumber`, so unless it is
-  passed in, every run picks a new random one and the node gets a new NAME.
-  On a real bus, other devices would then see a new device at each start.
-  `n2k_node.py` sets it explicitly (`NODE_UNIQUE_NUMBER = 1` in `bench.py`):
-  NAME `0xC0338200FFC00001` on every run. The STM32 node must use a
-  different unique number. Reported as
-  [tomer-w/nmea2000#108](https://github.com/tomer-w/nmea2000/issues/108); keep
-  the explicit unique number even after a fix, so the NAME is fixed by this
-  project rather than by a saved file.
+- **The unique number is set by this project.** `n2k_node.py` passes
+  `NODE_UNIQUE_NUMBER = 1` (`bench.py`): NAME `0xC0338200FFC00001` on every
+  run and every PC, which is what the checker's `--unique 1` relies on. The
+  STM32 node must use a different unique number. Up to 2026.11.3, `N2KDevice`
+  did not remember a unique number it had picked itself (saved as
+  `unique_number`, read back as `uniqueNumber`): reported as
+  [tomer-w/nmea2000#108](https://github.com/tomer-w/nmea2000/issues/108),
+  fixed in 2026.11.4 by [#110](https://github.com/tomer-w/nmea2000/pull/110).
 - **`nmea2000-cli decode --file` prints nothing.** It decodes each line (they
   appear in `parser.log`) but does not print the results. Decode files from
   Python with `NMEA2000Decoder` instead, one line at a time.
 - It writes a `parser.log` in the current folder (ignored by git).
 
 ## The ISO Requests from address 0 in detail (issue #109)
+
+Fixed in nmea2000 2026.11.4. This section explains what 2026.11.3 did, as
+seen in the stage 2 captures.
 
 ### What an ISO Request is
 
@@ -380,5 +423,6 @@ complete than intended. Mostly harmless, just pointless traffic.
   (firmware phase 3) will see them too; they are not a firmware bug.
 - **The board's node (firmware phase 4):** it should answer these requests
   with its own address claim. That is correct behaviour, and a good test.
-- **On a real boat bus:** do not run the PC node until #109 is fixed. On a
-  bench bus with only our own devices, it is harmless.
+- **On a real boat bus:** with 2026.11.3 the PC node must not run there.
+  2026.11.4 fixes this, but the PC node still stays on the bench until it
+  has been proven there, like everything in this project.
