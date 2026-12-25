@@ -10,8 +10,13 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "nmea2000>=2026.11.4",          # canboat-based decode/encode, N2KDevice (address claim)
-    "python-can[pcan]>=4.6.1,<5",   # PEAK PCAN-USB; [pcan] adds wall-clock timestamps
+    "python-can[pcan,gs-usb]>=4.6.1,<5",   # PEAK PCAN-USB; gs-usb: candleLight adapters (WeAct)
+    "libusb>=1.0.27",                      # the libusb DLL that gs_usb needs on Windows
 ]
+
+# python-can interface for candleLight adapters: no echoes, wall-clock time.
+[project.entry-points."can.interface"]
+gs_usb_n2k = "n2k_tools.candlelight:WallClockGsUsbBus"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]

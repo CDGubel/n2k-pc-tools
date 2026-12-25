@@ -1,4 +1,4 @@
-"""Stage 2, step 3: a simulated NMEA 2000 node on the PCAN-USB.
+"""Stage 2, step 3: a simulated NMEA 2000 node, by default on the PCAN-USB.
 
 Claims an address (ISO 11783-5), answers the network-management requests
 (product information, heartbeat, PGN lists come from the nmea2000 library),
@@ -22,8 +22,8 @@ from nmea2000 import N2KDevice, NMEA2000Decoder, NMEA2000Message
 from n2k_tools.bench import (
     BITRATE,
     MANUFACTURER_CODE,
-    NODE_CHANNEL,
-    NODE_DEVICE_ID,
+    ADAPTERS,
+    NODE_ADAPTER,
     NODE_UNIQUE_NUMBER,
 )
 
@@ -38,11 +38,13 @@ def set_field(msg: NMEA2000Message, field_id: str, value: float | int) -> None:
     f.value = f.raw_value = value
 
 
-async def main(duration: float, preferred_address: int) -> None:
+async def main(duration: float, preferred_address: int, adapter: str) -> None:
     decoder = NMEA2000Decoder()
+    a = ADAPTERS[adapter]
+    print(f"node: {a['label']}, {BITRATE} bit/s")
     node = N2KDevice.for_python_can(
-        "pcan", NODE_CHANNEL,
-        client_options={"bitrate": BITRATE, "device_id": NODE_DEVICE_ID},
+        a["interface"], a["channel"],
+        client_options={"bitrate": BITRATE, **a["options"]},
         # Remembered between runs in %USERPROFILE%\.nmea2000\<key>.json, as a
         # real node keeps its address across power cycles.
         persistence_key="n2k-pc-tools-node",
@@ -118,11 +120,13 @@ async def main(duration: float, preferred_address: int) -> None:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--adapter", choices=sorted(ADAPTERS), default=NODE_ADAPTER,
+                    help=f"adapter (bench.py), default {NODE_ADAPTER}")
     ap.add_argument("--duration", type=float, default=30.0, help="seconds to run (default 30)")
     ap.add_argument("--address", type=int, default=100,
                     help="preferred source address on first run (default 100)")
     args = ap.parse_args()
     try:
-        asyncio.run(main(args.duration, args.address))
+        asyncio.run(main(args.duration, args.address, args.adapter))
     except KeyboardInterrupt:
         pass

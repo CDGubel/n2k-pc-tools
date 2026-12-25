@@ -1,4 +1,4 @@
-"""Stage 2, step 3: NMEA 2000 sniffer on the PCAN-USB FD (classic CAN mode).
+"""Stage 2, step 3: NMEA 2000 sniffer, by default on the PCAN-USB FD (classic CAN).
 
 Prints every decoded message (Fast Packet reassembled), optionally every raw
 frame, and can log all frames to a Yacht Devices RAW file that canboat's
@@ -10,6 +10,8 @@ other node's frames would then fail. On a real boat bus, use --listen-only.
 
 Run (stop with Ctrl+C, or after --duration seconds):
   .venv\\Scripts\\python.exe scripts\\n2k_sniff.py --duration 40 --log captures\\run1.txt
+On the WeAct (candleLight) adapter instead:
+  .venv\\Scripts\\python.exe scripts\\n2k_sniff.py --adapter weact --log captures\\run1.txt
 """
 
 from __future__ import annotations
@@ -19,10 +21,9 @@ import time
 from collections import Counter
 from pathlib import Path
 
-import can
 from nmea2000 import NMEA2000Decoder
 
-from n2k_tools.bench import BITRATE, SNIFFER_CHANNEL, SNIFFER_DEVICE_ID, split_id, yd_raw_line
+from n2k_tools.bench import ADAPTERS, BITRATE, SNIFFER_ADAPTER, open_bus, split_id, yd_raw_line
 
 
 def summary(message) -> str:
@@ -40,7 +41,9 @@ def summary(message) -> str:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="NMEA 2000 sniffer on a PCAN adapter")
+    ap = argparse.ArgumentParser(description="NMEA 2000 sniffer")
+    ap.add_argument("--adapter", choices=sorted(ADAPTERS), default=SNIFFER_ADAPTER,
+                    help=f"adapter (bench.py), default {SNIFFER_ADAPTER}")
     ap.add_argument("--duration", type=float, default=0, help="seconds to run (0 = until Ctrl+C)")
     ap.add_argument("--raw", action="store_true", help="also print every frame in YD RAW")
     ap.add_argument("--log", type=Path, help="write every frame to this YD RAW file")
@@ -48,9 +51,7 @@ def main() -> None:
                     help="do not acknowledge frames (for a real bus with other nodes)")
     args = ap.parse_args()
 
-    bus = can.Bus(interface="pcan", channel=SNIFFER_CHANNEL, device_id=SNIFFER_DEVICE_ID,
-                  bitrate=BITRATE, fd=False,
-                  state=can.BusState.PASSIVE if args.listen_only else can.BusState.ACTIVE)
+    bus = open_bus(args.adapter, listen_only=args.listen_only)
     decoder = NMEA2000Decoder()
     log = None
     if args.log:
@@ -60,7 +61,7 @@ def main() -> None:
     frames = errors = messages = 0
     per_pgn: Counter[tuple[int, int]] = Counter()
     t_start = time.monotonic()
-    print(f"sniffer: {bus.channel_info}, {BITRATE} bit/s, "
+    print(f"sniffer: {ADAPTERS[args.adapter]['label']}, {BITRATE} bit/s, "
           f"{'listen-only' if args.listen_only else 'normal mode (acknowledging)'}"
           f"{f', logging to {args.log}' if log else ''}")
     try:
@@ -92,13 +93,15 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        status = bus.status()
+        status = bus.status() if hasattr(bus, "status") else None   # PCAN only
         bus.shutdown()
         if log:
             log.close()
         elapsed = time.monotonic() - t_start
+        status_text = ("" if status is None else
+                       f"; adapter status 0x{status:X} ({'OK' if status == 0 else 'see PCAN-Basic codes'})")
         print(f"\nsniffer: {frames} frames, {messages} messages, {errors} error frames "
-              f"in {elapsed:.1f} s; adapter status 0x{status:X} ({'OK' if status == 0 else 'see PCAN-Basic codes'})")
+              f"in {elapsed:.1f} s{status_text}")
         for (pgn, src), n in sorted(per_pgn.items()):
             print(f"  PGN {pgn:6d} from {src:3d}: {n}")
 

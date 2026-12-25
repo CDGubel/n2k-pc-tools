@@ -30,8 +30,11 @@ every address contest. Bench use only.
 Run, against the board (checker on the PCAN-USB, the default):
   .venv\\Scripts\\python.exe scripts\\n2k_check_node.py --log captures\\check.txt
 
+Against the board, checker on the WeAct (candleLight) adapter:
+  .venv\\Scripts\\python.exe scripts\\n2k_check_node.py --adapter weact --log captures\\check.txt
+
 Against the PC node, which already uses the PCAN-USB:
-  .venv\\Scripts\\python.exe scripts\\n2k_check_node.py --adapter sniffer --unique 1 --nak-pgn 129025
+  .venv\\Scripts\\python.exe scripts\\n2k_check_node.py --adapter pcan-fd --unique 1 --nak-pgn 129025
 """
 
 from __future__ import annotations
@@ -47,12 +50,11 @@ import can
 from n2k_tools.bench import (
     BITRATE,
     MANUFACTURER_CODE,
-    NODE_CHANNEL,
-    NODE_DEVICE_ID,
-    SNIFFER_CHANNEL,
-    SNIFFER_DEVICE_ID,
+    ADAPTERS,
+    NODE_ADAPTER,
     TESTER_PREFERRED_ADDRESS,
     TESTER_UNIQUE_NUMBER,
+    open_bus,
     yd_raw_line,
 )
 from n2k_tools.raw import (
@@ -287,9 +289,8 @@ def run(bus: Bus, args: argparse.Namespace) -> bool:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Check an NMEA 2000 node from the PC")
-    ap.add_argument("--adapter", choices=("node", "sniffer"), default="node",
-                    help="PCAN adapter for the checker (bench.py): node = PCAN-USB (default), "
-                         "sniffer = PCAN-USB FD")
+    ap.add_argument("--adapter", choices=sorted(ADAPTERS), default=NODE_ADAPTER,
+                    help=f"adapter for the checker (bench.py), default {NODE_ADAPTER}")
     ap.add_argument("--manufacturer", type=int, default=MANUFACTURER_CODE,
                     help=f"target's manufacturer code (default {MANUFACTURER_CODE})")
     ap.add_argument("--unique", type=int, default=2,
@@ -307,15 +308,12 @@ def main() -> None:
     ap.add_argument("-v", "--verbose", action="store_true", help="print every frame")
     args = ap.parse_args()
 
-    channel, device_id = ((NODE_CHANNEL, NODE_DEVICE_ID) if args.adapter == "node"
-                          else (SNIFFER_CHANNEL, SNIFFER_DEVICE_ID))
-    raw = can.Bus(interface="pcan", channel=channel, device_id=device_id,
-                  bitrate=BITRATE, fd=False, state=can.BusState.ACTIVE)
+    raw = open_bus(args.adapter)
     log = None
     if args.log:
         args.log.parent.mkdir(parents=True, exist_ok=True)
         log = args.log.open("w", encoding="ascii", newline="\n")
-    print(f"checker: {raw.channel_info}, {BITRATE} bit/s"
+    print(f"checker: {ADAPTERS[args.adapter]['label']}, {BITRATE} bit/s"
           f"{f', logging to {args.log}' if log else ''}")
     try:
         ok = run(Bus(raw, log, args.verbose), args)
