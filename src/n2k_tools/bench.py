@@ -28,13 +28,46 @@ NODE_UNIQUE_NUMBER = 1
 TESTER_UNIQUE_NUMBER = 10
 TESTER_PREFERRED_ADDRESS = 90
 
-# Adapters, by PEAK device ID (set in PCAN-View), so plug-in order does not
-# matter. The channel names are only a starting point: with device_id given,
-# python-can picks the adapter by ID.
-NODE_DEVICE_ID = 255          # PCAN-USB (classic): the simulated NMEA 2000 node
-NODE_CHANNEL = "PCAN_USBBUS2"
-SNIFFER_DEVICE_ID = 0         # PCAN-USB FD, in classic mode: the sniffer
-SNIFFER_CHANNEL = "PCAN_USBBUS1"
+# Adapters. Every script takes --adapter with one of these names.
+#   PCANs are picked by PEAK device ID (set in PCAN-View), so plug-in order
+#   does not matter; with device_id given, the channel name is only a
+#   starting point.
+#   candleLight adapters (gs_usb) are picked by index, 0 = the first one
+#   found; see candlelight.py for the interface "gs_usb_n2k".
+ADAPTERS: dict[str, dict] = {
+    "pcan": {
+        "label": "PCAN-USB (device ID 255)",
+        "interface": "pcan", "channel": "PCAN_USBBUS2",
+        "options": {"device_id": 255, "fd": False},
+    },
+    "pcan-fd": {
+        "label": "PCAN-USB FD (device ID 0, classic CAN)",
+        "interface": "pcan", "channel": "PCAN_USBBUS1",
+        "options": {"device_id": 0, "fd": False},
+    },
+    "weact": {
+        "label": "WeAct USB to CAN V2 (candleLight, gs_usb index 0)",
+        "interface": "gs_usb_n2k", "channel": 0,
+        "options": {},
+    },
+}
+NODE_ADAPTER = "pcan"         # default for the PC node and the checker
+SNIFFER_ADAPTER = "pcan-fd"   # default for the sniffer
+
+
+def open_bus(adapter: str, listen_only: bool = False) -> can.BusABC:
+    """Open one of ADAPTERS at BITRATE, classic CAN.
+
+    Normal mode acknowledges frames (needed on a two-node bench bus).
+    listen_only never drives the bus; only the PCANs support it here.
+    """
+    a = ADAPTERS[adapter]
+    options = dict(a["options"])
+    if a["interface"] == "pcan":
+        options["state"] = can.BusState.PASSIVE if listen_only else can.BusState.ACTIVE
+    elif listen_only:
+        raise SystemExit(f"--listen-only is not supported on {a['label']}")
+    return can.Bus(interface=a["interface"], channel=a["channel"], bitrate=BITRATE, **options)
 
 
 def yd_raw_line(msg: can.Message, direction: str = "R") -> str:

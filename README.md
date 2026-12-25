@@ -20,7 +20,9 @@ the bench.
 | Package | Licence | For |
 |---|---|---|
 | [`nmea2000`](https://github.com/tomer-w/nmea2000) (tomer-w) | Apache-2.0 | Decoding and encoding with the canboat database (Fast Packet included), `N2KDevice` (address claim, product info, heartbeat), `nmea2000-cli` |
-| [`python-can`](https://python-can.readthedocs.io/) `[pcan]` | LGPL-3.0 | PCAN-USB access |
+| [`python-can`](https://python-can.readthedocs.io/) `[pcan,gs-usb]` | LGPL-3.0 | PCAN-USB and candleLight adapter access |
+| [`gs_usb`](https://github.com/jxltom/gs_usb) (with `pyusb`) | MIT (`pyusb`: BSD) | candleLight adapters such as the WeAct USB to CAN V2 |
+| [`libusb`](https://pypi.org/project/libusb/) | Zlib (the libusb-1.0 DLL it ships: LGPL-2.1) | The USB library `gs_usb` needs on Windows |
 
 ## Set-up
 
@@ -39,13 +41,44 @@ Check that the PCAN adapters are visible (nothing is opened):
 .venv\Scripts\python.exe -c "import can; print(can.detect_available_configs(interfaces=['pcan']))"
 ```
 
+Check that a candleLight adapter (WeAct) is visible (nothing is opened):
+
+```
+.venv\Scripts\python.exe -c "import n2k_tools.candlelight; from gs_usb.gs_usb import GsUsb; print(GsUsb.scan())"
+```
+
+### Adapters
+
+Every script takes `--adapter` (names in `src/n2k_tools/bench.py`):
+
+| `--adapter` | Adapter | Default for |
+|---|---|---|
+| `pcan` | PEAK PCAN-USB, device ID 255 | `n2k_node.py`, `n2k_check_node.py` |
+| `pcan-fd` | PEAK PCAN-USB FD, device ID 0, in classic CAN mode | `n2k_sniff.py` |
+| `weact` | WeAct USB to CAN V2 with candleLight firmware, the first candleLight adapter found | |
+
+PCANs are picked by device ID, so plug-in order does not matter. The WeAct
+goes through `src/n2k_tools/candlelight.py`, a python-can interface
+(`gs_usb_n2k`) built on python-can's `gs_usb`. It adds four things that
+`gs_usb` lacks:
+
+- it loads the libusb DLL, which Windows does not find on its own ("No backend available");
+- it gives received frames the PC's time of day, not the adapter's own clock;
+- it drops the adapter's echoes of the frames it sent itself;
+- it works out the bit timing from the adapter's own limits. Its CAN clock is
+  160 MHz, which python-can's generic timing search cannot handle ("No
+  suitable bit timings found"). At 250 kbit/s: prescaler 16, 40 time quanta,
+  sample point 87.5 %.
+
+`--listen-only` (sniffer) works on the PCANs only.
+
 ## Stage plan
 
 | Stage | What | Needs | Status |
 |---|---|---|---|
 | 1 | Install; decode frames offline; simulated two-node bus | Nothing | **done** (2026-11-28) |
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
-| 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28); the board waits for its transceiver |
+| 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct) |
 | 4 | GUI | Stages 2 and 3 | |
 
 ## Stage 1: what works
@@ -223,7 +256,7 @@ PCAN-USB FD):
 
 ```
 .venv\Scripts\python.exe scripts\n2k_node.py --duration 110
-.venv\Scripts\python.exe scripts\n2k_check_node.py --adapter sniffer --unique 1 --heartbeat --conflict --log captures\check_pc_node.txt
+.venv\Scripts\python.exe scripts\n2k_check_node.py --adapter pcan-fd --unique 1 --heartbeat --conflict --log captures\check_pc_node.txt
 ```
 
 The exit code is 0 when every check passes, 1 otherwise. `-v` prints every
@@ -328,6 +361,87 @@ node is alone on the bus again.
 The same day, a 110 s run of the node with the sniffer (no checker) showed
 188 frames, 0 error frames, a heartbeat 60 s after the claim, and no
 requests from address 0.
+
+### Results against the board (2026-12-25, WeAct USB to CAN V2)
+
+Bus: the board (h723zg-n2k built with `CAN_TRANSCEIVER=ON`, MikroE CAN FD
+Click with a TLE9252V) and a WeAct USB to CAN V2 with candleLight firmware
+("Candlelight 2.5 - WeAct Studio v2"), DE-9 to DE-9. Each board has a 120 ohm
+terminator; measured with the power off: 120 ohm on each board alone, 60 ohm
+with both joined. One adapter, so the scripts ran one after the other.
+
+The board had been running alone for about 1.5 hours before the sniffer
+opened the WeAct. Until then nobody acknowledged its frames: its status line
+showed `TEC 128` (error passive) and the 16-frame transmit queue full.
+
+Sniffer:
+
+```
+.venv\Scripts\python.exe scripts\n2k_sniff.py --adapter weact --log captures\weact1.txt
+sniffer: WeAct USB to CAN V2 (candleLight, gs_usb index 0), 250000 bit/s, normal mode (acknowledging), logging to captures\weact1.txt
+13:27:48.192   22 -> all  P6  PGN  60928 ISO Address Claim             uniqueNumber=2, deviceInstanceLower=0, deviceInstanceUpper=0, deviceFunction=PC Gateway
+13:27:48.193   22 -> all  P2  PGN 127250 Vessel Heading                sid=0, heading=0 rad, reference=True
+...
+13:27:48.198   22 -> all  P7  PGN 126993 Heartbeat                     dataTransmitOffset=60 s, sequenceCounter=0
+...
+13:27:48.366   22 -> all  P2  PGN 127250 Vessel Heading                sid=52, heading=0.9076 rad, reference=True
+13:27:48.535   22 -> all  P2  PGN 127250 Vessel Heading                sid=125, heading=5.079 rad, reference=True
+13:27:49.536   22 -> all  P2  PGN 127250 Vessel Heading                sid=126, heading=5.096 rad, reference=True
+...
+13:28:04.548   22 -> all  P2  PGN 127250 Vessel Heading                sid=141, heading=5.358 rad, reference=True
+
+sniffer: 72 frames, 72 messages, 0 error frames in 17.4 s
+  PGN  60928 from  22: 1
+  PGN 126993 from  22: 1
+  PGN 127250 from  22: 70
+```
+
+The first 0.2 s is the board's backlog: its start-up address claim and
+heartbeat and SIDs 0 to 52, all at once, then a jump to SID 125 and one
+heading a second from there. Frames with SIDs 53 to 124 never reached the
+bus; unconfirmed: the firmware library's send buffer was full and dropped
+them while nobody acknowledged.
+
+Checker:
+
+```
+.venv\Scripts\python.exe scripts\n2k_check_node.py --adapter weact --heartbeat --conflict --log captures\check_weact.txt
+checker: WeAct USB to CAN V2 (candleLight, gs_usb index 0), 250000 bit/s, logging to captures\check_weact.txt
+Answers to the request from address 254: [22]
+Checker claimed address 90, NAME 0x40328200FFC0000A (unique 10, manufacturer 2046, function 130, class 25, instance 0)
+Nodes on the bus (1):
+   22  0xC0328200FFC00002 (unique 2, manufacturer 2046, function 130, class 25, instance 0)
+[PASS] 1 target found (manufacturer 2046, unique number 2): address 22
+[PASS] 2 checker address not contested
+      length               134
+      n2k_version          2101
+      product_code         1
+      model_id             h723zg-n2k test node
+      software_version     0.1.0 Dec  6 2026
+      model_version        Nucleo-H723ZG
+      serial_code          H723-0001
+      certification_level  0
+      load_equivalency     1
+[PASS] 3 Product Information (126996): 134 bytes, model 'h723zg-n2k test node'
+      transmit list [59392, 59904, 60160, 60416, 60928, 126208, 126464, 126993, 126996, 126998, 127250]
+      receive list  [59392, 59904, 60160, 60416, 60928, 65240, 126208, 127250]
+[PASS] 4 transmit list (126464) contains 127250
+[PASS] 5 NAK (59392) for a request for 129025: answers [(1, 129025)]
+Listening 5 s for PGN 127250 from 22 ...
+[PASS] 6 PGN 127250 about once a second, SID counting up: 5 in 5 s, SIDs [29, 30, 31, 32, 33]
+      headings (deg) [88.0, 89.0, 90.0, 91.0, 92.0]
+Waiting up to 65 s for a heartbeat ...
+[PASS] 7 heartbeat (126993): interval 60000 ms
+Checker claims the node's address 22 with its lower NAME ...
+[PASS] 8 node moves to a new address after losing a conflict: claimed 23
+
+RESULT PASS: 8 passed, 0 failed
+```
+
+Check 2 passing also shows the echo filter works: the checker did not take
+its own Address Claim, handed back by the adapter, for another device's.
+The same checker passed 8/8 against the board on a PCAN-USB on 2026-12-06
+(h723zg-n2k, `docs/n2k-bring-up-notes.md`, Phase 2).
 
 ## Things to know about `nmea2000`
 
