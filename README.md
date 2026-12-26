@@ -70,6 +70,9 @@ goes through `src/n2k_tools/candlelight.py`, a python-can interface
   suitable bit timings found"). At 250 kbit/s: prescaler 16, 40 time quanta,
   sample point 87.5 %.
 
+It also adds CAN FD, which python-can's `gs_usb` does not have (see "CAN FD
+test" below).
+
 `--listen-only` (sniffer) works on the PCANs only.
 
 ## Stage plan
@@ -80,6 +83,7 @@ goes through `src/n2k_tools/candlelight.py`, a python-can interface
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
 | 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct) |
 | 4 | GUI | Stages 2 and 3 | |
+| - | CAN FD test (not NMEA 2000): 500 kbit/s / 2 Mbit/s against the board's `CAN_FD_TEST` build | Board with the FD build, WeAct | **working** on the WeAct (2026-12-26) |
 
 ## Stage 1: what works
 
@@ -442,6 +446,104 @@ Check 2 passing also shows the echo filter works: the checker did not take
 its own Address Claim, handed back by the adapter, for another device's.
 The same checker passed 8/8 against the board on a PCAN-USB on 2026-12-06
 (h723zg-n2k, `docs/n2k-bring-up-notes.md`, Phase 2).
+
+## CAN FD test
+
+Not NMEA 2000, which is classic CAN only. A hardware test of the board,
+the Click, the cable and the PC adapter at CAN FD rates, against the
+board's `CAN_FD_TEST` build (h723zg-n2k, developer guide section 8).
+
+| | Arbitration | Data |
+|---|---|---|
+| Bit rate | 500 kbit/s | 2 Mbit/s |
+| Sample point | 87.5 % | 75 % |
+
+Frames: 64 bytes, extended IDs, bit rate switching. Bytes 0..3 are a counter,
+byte i is counter + i (modulo 256), so every byte can be checked.
+
+| ID | Sent by |
+|---|---|
+| `0x00FD0016` | the board, once a second |
+| `0x00FD0032` | the PC (`scripts/can_fd_test.py`), every 0.2 s |
+| `0x00FD0116` | the board: each PC frame sent back unchanged |
+
+`scripts/can_fd_test.py` checks every board frame and every echo, and ends
+with three PASS/FAIL checks: board frames intact, every PC frame echoed
+intact, no error frames.
+
+```
+.venv\Scripts\python.exe scripts\can_fd_test.py --probe
+.venv\Scripts\python.exe scripts\can_fd_test.py --adapter weact --duration 20
+```
+
+`--probe` only reads the WeAct's FD limits and prints the timing it would
+use; it does not start CAN.
+
+**CAN FD on the WeAct.** python-can's `gs_usb` interface and the `gs_usb`
+package are classic CAN only (the package has its FD flag commented out).
+`candlelight.py` does the FD part itself, following the Linux `gs_usb`
+driver and the candleLight firmware source:
+
+- control request 11 (BT_CONST_EXT) gives the data-phase limits;
+- request 1 sets the arbitration timing, request 10 the data timing;
+- the channel starts with mode flag FD (bit 8), without hardware timestamps;
+- a frame on USB is a 12-byte header and 8 (classic) or 64 (FD) data bytes,
+  with flags FD, BRS and ESI. Received frames have echo ID 0xFFFFFFFF;
+  others are echoes of frames sent here, and are dropped.
+
+`tests/test_candlelight.py` checks the timing and the frame layout without
+hardware (`pytest`).
+
+The WeAct's transmitter delay compensation is left to its firmware; this
+code does not set it. The PCAN-USB FD (`--adapter pcan-fd`) uses the board's
+own timing through python-can; not yet tried.
+
+Only on the bench: never on a bus with real equipment, and never with a
+classic-only device on the bus, which would destroy the FD frames with error
+frames.
+
+### Results against the board (2026-12-26, WeAct USB to CAN V2)
+
+Bus: board (h723zg-n2k, `CAN_FD_TEST=ON`, `CAN_TRANSCEIVER=ON`) with the
+CAN FD Click, and the WeAct; 120 Ω at each end.
+
+```
+python scripts\can_fd_test.py --probe
+Candlelight 2.5 - WeAct Studio v2 (<DEVICE ID 1d50:606f on Bus 002 Address 014>)
+  feature 0x0004E53B: CAN FD yes, BT_CONST_EXT yes
+  arbitration limits: clock 160000000 Hz, brp 1..512, tseg1 1..256, tseg2 1..128, sjw <= 128
+  arbitration 500000 bit/s: prescaler 8 | 1 + 34 + 5 = 40 tq | sample point 87.5 % | SJW 4
+  data limits: clock 160000000 Hz, brp 1..32, tseg1 1..32, tseg2 1..16, sjw <= 16
+  data 2000000 bit/s: prescaler 2 | 1 + 29 + 10 = 40 tq | sample point 75.0 % | SJW 10
+```
+
+The board was reset a few seconds before the run:
+
+```
+python scripts\can_fd_test.py --adapter weact --duration 20
+can_fd_test: WeAct USB to CAN V2 (candleLight, gs_usb index 0), 500000 bit/s arbitration, 2000000 bit/s data
+  arbitration: prescaler 8 | 1 + 34 + 5 = 40 tq | sample point 87.5 % | SJW 4
+  data: prescaler 2 | 1 + 29 + 10 = 40 tq | sample point 75.0 % | SJW 10
+board 00FD0016 [64] FD BRS ESI #1 data ok
+board 00FD0016 [64] FD BRS #2 data ok
+...
+board 00FD0016 [64] FD BRS #25 data ok
+
+[PASS] 1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second: 25 good, 0 bad in 20 s, counters [1]..[25], gaps 0
+[PASS] 2 every PC frame echoed back intact (FD, BRS, 64 bytes): sent 98, echoed 98, missing 0, bad 0, send failed 0, round trip median 5.7 ms, max 10.4 ms
+[PASS] 3 no error frames and no other frames: error frames 0, other frames 0
+
+RESULT PASS: 3 passed, 0 failed
+```
+
+- The board's timing differs in tq (80 and 20 tq per bit at 25 ns) but has
+  the same bit rates and sample points; that is what has to match.
+- Frame #1 carried ESI: the board was error passive (TEC 128 from sending
+  with nobody acknowledging) when it sent it. From #2 on, without ESI.
+- 25 frames in 20 s: the frames queued on the board before the WeAct was
+  opened went out at the start.
+- Round trip 5.7 ms median: unconfirmed, mostly USB and the board printing
+  its `fd R` line before it sends the echo.
 
 ## Things to know about `nmea2000`
 

@@ -17,6 +17,22 @@ gaps this class fills:
   suitable bit timings found"). The timing is worked out here from the limits
   the adapter itself reports.
 
+It also adds CAN FD, which the gs_usb package and python-can's gs_usb
+interface do not have: ``fd=True, data_bitrate=...``. The protocol is the one
+the Linux gs_usb driver and the candleLight firmware use:
+
+- the data-phase timing is set with control request 10 (DATA_BITTIMING),
+  the nominal one with request 1, then the channel is started with the mode
+  flag FD (bit 8);
+- the data-phase limits come from request 11 (BT_CONST_EXT);
+- a frame on USB is a 12-byte header (echo_id, can_id, DLC code, channel,
+  flags, reserved) and 8 data bytes for a classic frame or 64 for an FD
+  frame (flag FD, bit 1; BRS bit 2; ESI bit 3). Received frames have
+  echo_id 0xFFFFFFFF; anything else is the echo of a frame sent here.
+
+In FD mode the adapter runs without hardware timestamps (wall-clock time is
+used anyway), so frames carry no timestamp field.
+
 Registered as the python-can interface ``gs_usb_n2k`` (entry point in
 pyproject.toml), so N2KDevice.for_python_can("gs_usb_n2k", 0, ...) works.
 The channel is the adapter's index among the candleLight adapters found, 0
@@ -25,9 +41,12 @@ for the first.
 
 from __future__ import annotations
 
+import struct
 import time
+from dataclasses import dataclass
 
 import can
+import usb.core
 import usb.backend.libusb1
 from can.exceptions import CanInitializationError
 from can.interfaces.gs_usb import GsUsbBus
@@ -43,33 +62,149 @@ except ImportError:  # libusb not installed: rely on a system-wide libusb-1.0
     pass
 
 
-SAMPLE_POINT = 0.875   # the firmware's FDCAN1 samples at 88 %
+SAMPLE_POINT = 0.875        # the firmware's FDCAN1 samples at 87.5 %
+DATA_SAMPLE_POINT = 0.75    # ... and at 75 % in the CAN FD data phase
+
+# gs_usb protocol (Linux drivers/net/can/usb/gs_usb.c)
+BREQ_BITTIMING = 1
+BREQ_MODE = 2
+BREQ_DATA_BITTIMING = 10
+BREQ_BT_CONST_EXT = 11
+MODE_RESET, MODE_START = 0, 1
+FEATURE_FD = 1 << 8
+FEATURE_BT_CONST_EXT = 1 << 10
+MODE_FLAG_FD = 1 << 8
+FLAG_FD, FLAG_BRS, FLAG_ESI = 1 << 1, 1 << 2, 1 << 3
+ECHO_ID_RX = 0xFFFFFFFF
+CAN_EFF_FLAG, CAN_RTR_FLAG, CAN_ERR_FLAG = 0x80000000, 0x40000000, 0x20000000
+HEADER = struct.Struct("<IIBBBB")      # echo_id, can_id, dlc, channel, flags, reserved
+EP_OUT, EP_IN = 0x02, 0x81
+DLC_BYTES = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
 
 
-def bit_timing(cap, bitrate: int) -> tuple[int, int, int, int]:
+@dataclass
+class Limits:
+    """Bit timing limits of one phase, as the adapter reports them."""
+    fclk_can: int
+    tseg1_min: int
+    tseg1_max: int
+    tseg2_min: int
+    tseg2_max: int
+    sjw_max: int
+    brp_min: int
+    brp_max: int
+
+
+def bit_timing(cap, bitrate: int, sample_point: float = SAMPLE_POINT,
+               sjw: int | None = 4) -> tuple[int, int, int, int]:
     """(brp, tseg1, tseg2, sjw) for ``bitrate`` within the adapter's limits.
 
     tseg1 is prop + phase 1. Prefers the most time quanta per bit (up to 40)
-    that give the bit rate exactly, with the sample point near SAMPLE_POINT.
+    that give the bit rate exactly, with the sample point near
+    ``sample_point``. sjw None means sjw = tseg2.
     """
     for nbt in range(40, 7, -1):
         brp, rest = divmod(cap.fclk_can, bitrate * nbt)
         if rest or not cap.brp_min <= brp <= cap.brp_max:
             continue
-        tseg2 = max(round(nbt * (1 - SAMPLE_POINT)), cap.tseg2_min)
+        tseg2 = max(round(nbt * (1 - sample_point)), cap.tseg2_min)
         tseg1 = nbt - 1 - tseg2
-        if tseg1 > cap.tseg1_max or tseg2 > cap.tseg2_max:
+        if not cap.tseg1_min <= tseg1 <= cap.tseg1_max or tseg2 > cap.tseg2_max:
             continue
-        return brp, tseg1, tseg2, min(4, tseg2, cap.sjw_max)
+        return brp, tseg1, tseg2, min(tseg2 if sjw is None else sjw, tseg2, cap.sjw_max)
     raise CanInitializationError(
         f"no bit timing for {bitrate} bit/s with a {cap.fclk_can} Hz CAN clock")
 
 
+def parse_bt_const_ext(data: bytes) -> tuple[int, Limits, Limits]:
+    """(feature, nominal limits, data limits) from a BT_CONST_EXT reply (18 x u32)."""
+    v = struct.unpack("<18I", bytes(data[:72]))
+    feature, fclk = v[0], v[1]
+    nominal = Limits(fclk, v[2], v[3], v[4], v[5], v[6], v[7], v[8])
+    data_phase = Limits(fclk, v[10], v[11], v[12], v[13], v[14], v[15], v[16])
+    return feature, nominal, data_phase
+
+
+def len_to_dlc(length: int) -> int:
+    """DLC code for a data length; the length must be a valid CAN FD length."""
+    try:
+        return DLC_BYTES.index(length)
+    except ValueError:
+        raise ValueError(f"{length} is not a CAN FD data length") from None
+
+
+def pack_frame(msg: can.Message, echo_id: int = 0) -> bytes:
+    """A python-can Message as a gs_usb host frame (no timestamp field)."""
+    can_id = msg.arbitration_id | (CAN_EFF_FLAG if msg.is_extended_id else 0)
+    if msg.is_remote_frame:
+        can_id |= CAN_RTR_FLAG
+    flags = 0
+    if msg.is_fd:
+        flags |= FLAG_FD | (FLAG_BRS if msg.bitrate_switch else 0)
+        size = 64
+    else:
+        size = 8
+    data = bytes(msg.data)
+    if len(data) > size:
+        raise ValueError(f"{len(data)} data bytes in a {'FD' if msg.is_fd else 'classic'} frame")
+    dlc = len_to_dlc(len(data)) if msg.is_fd else (msg.dlc if msg.is_remote_frame else len(data))
+    return HEADER.pack(echo_id, can_id, dlc, 0, flags, 0) + data.ljust(size, b"\0")
+
+
+def unpack_frame(raw: bytes) -> tuple[int, can.Message]:
+    """(echo_id, Message) from a gs_usb device frame. Timestamp: now, wall clock."""
+    echo_id, can_id, dlc, channel, flags, _ = HEADER.unpack_from(raw)
+    is_fd = bool(flags & FLAG_FD)
+    length = DLC_BYTES[dlc & 0x0F] if is_fd else min(dlc, 8)
+    rtr = bool(can_id & CAN_RTR_FLAG)
+    return echo_id, can.Message(
+        timestamp=time.time(),
+        arbitration_id=can_id & 0x1FFFFFFF,
+        is_extended_id=bool(can_id & CAN_EFF_FLAG),
+        is_remote_frame=rtr,
+        is_error_frame=bool(can_id & CAN_ERR_FLAG),
+        is_fd=is_fd,
+        bitrate_switch=bool(flags & FLAG_BRS),
+        error_state_indicator=bool(flags & FLAG_ESI),
+        dlc=dlc if rtr else length,
+        data=b"" if rtr else bytes(raw[HEADER.size:HEADER.size + length]),
+        channel=channel,
+        is_rx=echo_id == ECHO_ID_RX,
+    )
+
+
+def probe(index: int = 0, bitrate: int = 500_000, data_bitrate: int = 2_000_000) -> str:
+    """The adapter's FD limits and the timing it would get, as text.
+    Only control reads: the CAN channel is not started."""
+    devs = GsUsb.scan()
+    if len(devs) <= index:
+        raise SystemExit(f"candleLight adapter {index} not found ({len(devs)} found)")
+    dev = devs[index]
+    feature = dev.device_capability.feature
+    lines = [f"{dev}", f"  feature 0x{feature:08X}: CAN FD {'yes' if feature & FEATURE_FD else 'no'}, "
+             f"BT_CONST_EXT {'yes' if feature & FEATURE_BT_CONST_EXT else 'no'}"]
+    if feature & FEATURE_FD and feature & FEATURE_BT_CONST_EXT:
+        _, nominal, data_phase = parse_bt_const_ext(
+            dev.gs_usb.ctrl_transfer(0xC1, BREQ_BT_CONST_EXT, 0, 0, 72))
+        for name, lim, rate, sp, sjw in (("arbitration", nominal, bitrate, SAMPLE_POINT, 4),
+                                         ("data", data_phase, data_bitrate, DATA_SAMPLE_POINT, None)):
+            brp, tseg1, tseg2, s = bit_timing(lim, rate, sp, sjw)
+            lines.append(f"  {name} limits: clock {lim.fclk_can} Hz, brp {lim.brp_min}..{lim.brp_max}, "
+                         f"tseg1 {lim.tseg1_min}..{lim.tseg1_max}, tseg2 {lim.tseg2_min}..{lim.tseg2_max}, "
+                         f"sjw <= {lim.sjw_max}")
+            lines.append(f"  {name} {rate} bit/s: prescaler {brp} | 1 + {tseg1} + {tseg2} = "
+                         f"{1 + tseg1 + tseg2} tq | sample point "
+                         f"{100 * (1 + tseg1) / (1 + tseg1 + tseg2):.1f} % | SJW {s}")
+    return "\n".join(lines)
+
+
 class WallClockGsUsbBus(GsUsbBus):
-    """GsUsbBus without echoes, with wall-clock timestamps, with its own bit timing."""
+    """GsUsbBus without echoes, with wall-clock timestamps, with its own bit
+    timing, and with CAN FD (``fd=True, data_bitrate=...``)."""
 
     # Same steps as GsUsbBus.__init__ (python-can 4.6), except the timing.
-    def __init__(self, channel, bitrate: int = 250_000, index=None, can_filters=None, **kwargs):
+    def __init__(self, channel, bitrate: int = 250_000, index=None, can_filters=None,
+                 fd: bool = False, data_bitrate: int | None = None, **kwargs):
         self._is_shutdown = False
         index = channel if index is None else index
         devs = GsUsb.scan()
@@ -79,17 +214,64 @@ class WallClockGsUsbBus(GsUsbBus):
         self.gs_usb = devs[index]
         self._index = index
         self.channel_info = channel
-        self._can_protocol = can.CanProtocol.CAN_20
-
-        brp, tseg1, tseg2, sjw = bit_timing(self.gs_usb.device_capability, bitrate)
-        prop_seg = 1
-        self.gs_usb.set_timing(prop_seg=prop_seg, phase_seg1=tseg1 - prop_seg,
-                               phase_seg2=tseg2, sjw=sjw, brp=brp)
-        self.gs_usb.start()
+        self._can_protocol = can.CanProtocol.CAN_FD if fd else can.CanProtocol.CAN_20
+        self._fd = fd
         self._bitrate = bitrate
+        self._data_bitrate = data_bitrate
+        self.timing = None          # (nominal, data) as (brp, tseg1, tseg2, sjw), for printing
+
+        if fd:
+            self._start_fd(bitrate, data_bitrate)
+        else:
+            nominal = bit_timing(self.gs_usb.device_capability, bitrate)
+            self._set_timing(BREQ_BITTIMING, nominal)
+            self.gs_usb.start()
+            self.timing = (nominal, None)
         can.BusABC.__init__(self, channel=channel, can_filters=can_filters, **kwargs)
 
+    def _set_timing(self, request: int, timing: tuple[int, int, int, int]) -> None:
+        brp, tseg1, tseg2, sjw = timing
+        prop_seg = 1
+        payload = struct.pack("<5I", prop_seg, tseg1 - prop_seg, tseg2, sjw, brp)
+        self.gs_usb.gs_usb.ctrl_transfer(0x41, request, 0, 0, payload)
+
+    def _start_fd(self, bitrate: int, data_bitrate: int | None) -> None:
+        """Set both timings and start the channel in FD mode (the gs_usb
+        package's start() strips the FD flag, so this does it itself)."""
+        if not data_bitrate:
+            raise CanInitializationError("fd=True needs data_bitrate")
+        dev = self.gs_usb.gs_usb
+        feature = self.gs_usb.device_capability.feature
+        if not feature & FEATURE_FD or not feature & FEATURE_BT_CONST_EXT:
+            raise CanInitializationError(
+                f"this candleLight adapter does not report CAN FD (feature 0x{feature:08X})")
+        _, nominal_limits, data_limits = parse_bt_const_ext(
+            dev.ctrl_transfer(0xC1, BREQ_BT_CONST_EXT, 0, 0, 72))
+        nominal = bit_timing(nominal_limits, bitrate)
+        data_phase = bit_timing(data_limits, data_bitrate, DATA_SAMPLE_POINT, sjw=None)
+
+        dev.reset()                 # as GsUsb.start() does, so it can be restarted
+        self._set_timing(BREQ_BITTIMING, nominal)
+        self._set_timing(BREQ_DATA_BITTIMING, data_phase)
+        dev.ctrl_transfer(0x41, BREQ_MODE, 0, 0, struct.pack("<II", MODE_START, MODE_FLAG_FD))
+        self.gs_usb.device_flags = MODE_FLAG_FD
+        self.timing = (nominal, data_phase)
+
+    def send(self, msg: can.Message, timeout=None) -> None:
+        if not self._fd:
+            if msg.is_fd:
+                raise can.CanOperationError("FD frame on a bus opened without fd=True")
+            super().send(msg, timeout)
+            return
+        try:
+            self.gs_usb.gs_usb.write(EP_OUT, pack_frame(msg),
+                                     int(timeout * 1000) if timeout else 1000)
+        except usb.core.USBError as e:
+            raise can.CanOperationError(f"send failed: {e}") from e
+
     def _recv_internal(self, timeout):
+        if self._fd:
+            return self._recv_fd(timeout)
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             remaining = None if deadline is None else max(deadline - time.monotonic(), 0.001)
@@ -102,3 +284,26 @@ class WallClockGsUsbBus(GsUsbBus):
                 continue
             msg.timestamp = time.time()
             return msg, filtered
+
+    def _recv_fd(self, timeout):
+        """Read device frames until a received one (not an echo) or the timeout."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if deadline is None:
+                wait_ms = 1000
+            else:
+                wait_ms = int((deadline - time.monotonic()) * 1000)
+                if wait_ms <= 0:
+                    return None, False
+            try:
+                raw = self.gs_usb.gs_usb.read(EP_IN, HEADER.size + 64 + 4, max(wait_ms, 1))
+            except usb.core.USBTimeoutError:
+                if deadline is None:
+                    continue
+                return None, False
+            except usb.core.USBError as e:
+                raise can.CanOperationError(f"receive failed: {e}") from e
+            echo_id, msg = unpack_frame(bytes(raw))
+            if echo_id != ECHO_ID_RX:   # echo of a frame this adapter sent
+                continue
+            return msg, False
