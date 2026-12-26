@@ -8,6 +8,19 @@ import can
 
 BITRATE = 250_000
 
+# CAN FD test (firmware build CAN_FD_TEST=ON): arbitration and data bit rates.
+FD_BITRATE = 500_000
+FD_DATA_BITRATE = 2_000_000
+
+# PCAN-USB FD timing for the FD test: its CAN clock is 80 MHz, like the
+# board's, so the board's own settings are used (prescaler 2 in both phases,
+# 87.5 % and 75 % sample points). Not yet tried on the bench.
+PCAN_FD_TIMING = {
+    "f_clock": 80_000_000,
+    "nom_brp": 2, "nom_tseg1": 69, "nom_tseg2": 10, "nom_sjw": 10,
+    "data_brp": 2, "data_tseg1": 14, "data_tseg2": 5, "data_sjw": 5,
+}
+
 # Manufacturer code in the ISO NAME of every node this project simulates.
 # Not 999 (the nmea2000 default): canboat decodes 999 as "Signal K". canboat
 # has no manufacturer for 2046, and ttlappalainen/NMEA2000 (the firmware's
@@ -68,6 +81,21 @@ def open_bus(adapter: str, listen_only: bool = False) -> can.BusABC:
     elif listen_only:
         raise SystemExit(f"--listen-only is not supported on {a['label']}")
     return can.Bus(interface=a["interface"], channel=a["channel"], bitrate=BITRATE, **options)
+
+
+def open_fd_bus(adapter: str) -> can.BusABC:
+    """Open one of ADAPTERS for CAN FD at FD_BITRATE / FD_DATA_BITRATE.
+
+    Only for the CAN FD test, never for NMEA 2000 (classic CAN only).
+    """
+    a = ADAPTERS[adapter]
+    if a["interface"] == "gs_usb_n2k":
+        return can.Bus(interface=a["interface"], channel=a["channel"], fd=True,
+                       bitrate=FD_BITRATE, data_bitrate=FD_DATA_BITRATE)
+    if adapter == "pcan-fd":
+        return can.Bus(interface="pcan", channel=a["channel"], device_id=a["options"]["device_id"],
+                       fd=True, state=can.BusState.ACTIVE, **PCAN_FD_TIMING)
+    raise SystemExit(f"{a['label']} cannot do CAN FD")
 
 
 def yd_raw_line(msg: can.Message, direction: str = "R") -> str:
