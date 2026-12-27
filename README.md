@@ -1,7 +1,7 @@
 # n2k-pc-tools
 
-Windows PC tools for NMEA 2000 bench work, alongside the STM32 firmware in
-`C:\STM32\projects\h723zg-n2k`:
+Windows PC tools for NMEA 2000 bench work, alongside the STM32 firmware
+[h723zg-n2k](https://github.com/CDGubel/h723zg-n2k):
 
 - a **sniffer**: live decode from a PEAK PCAN-USB, logging in Yacht Devices
   RAW (the same format the board's sniffer will produce);
@@ -15,6 +15,47 @@ Personal, non-commercial bench project. Not NMEA 2000 certified. Never
 transmit on a bus with real boat equipment until the node logic is proven on
 the bench.
 
+## Quick start
+
+You need:
+- Windows;
+- Python 3.13 or later;
+- a USB to CAN adapter from the table under [Adapters](#adapters). The PEAK
+  adapters need PEAK's Windows driver.
+
+Install:
+
+```
+git clone https://github.com/CDGubel/n2k-pc-tools.git
+cd n2k-pc-tools
+py -3.13 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -e .
+```
+
+In each new terminal, activate the environment again with
+`.venv\Scripts\Activate.ps1`. If PowerShell refuses to run it, first run
+`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that
+window.
+
+Then:
+
+| To | Run | Needs |
+|---|---|---|
+| See it work with no hardware | `python scripts\sim_bus_demo.py` | Nothing. Ends with `RESULT: PASS` |
+| Watch a bus | `python scripts\n2k_sniff.py --adapter weact` (add `--log captures\run.txt` to save it) | An adapter on a bus |
+| Check the board | `python scripts\n2k_check_node.py --adapter pcan --heartbeat --conflict` | The h723zg-n2k board on the bus. 8 PASS/FAIL checks, about 75 s |
+| Be a node | `python scripts\n2k_node.py --adapter pcan` | An adapter on a bus |
+| CAN FD test | `python scripts\can_fd_test.py --adapter weact` | The board's CAN FD test build |
+| Run the unit tests | `python -m pip install -e .[dev]`, then `python -m pytest` | Nothing |
+
+Change `--adapter` to match yours. A CAN bus needs a 120 Ω terminator at
+each end. To watch a sniffer and a checker together, run each one in its
+own terminal, with a different adapter.
+
+The rest of this README is a lab notebook: how each stage was built and the
+measured results, dated.
+
 ## Built on
 
 | Package | Licence | For |
@@ -26,8 +67,8 @@ the bench.
 
 ## Set-up
 
-Python 3.13 (3.11 or later works: `nmea2000` ships one Windows wheel for all
-of them, so no Rust compiler is needed).
+Python 3.13 or later, as `pyproject.toml` requires. (`nmea2000` itself ships
+one Windows wheel that works from 3.11, so no Rust compiler is needed.)
 
 ```
 cd C:\Projects\Python_projects\n2k-pc-tools
@@ -765,3 +806,8 @@ complete than intended. Mostly harmless, just pointless traffic.
 - **On a real boat bus:** with 2026.11.3 the PC node must not run there.
   2026.11.4 fixes this, but the PC node still stays on the bench until it
   has been proven there, like everything in this project.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). The packages under [Built on](#built-on) are
+installed by pip, not included here, and keep their own licences.
