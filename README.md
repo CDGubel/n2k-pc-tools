@@ -83,7 +83,7 @@ test" below).
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
 | 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct) |
 | 4 | GUI | Stages 2 and 3 | |
-| - | CAN FD test (not NMEA 2000): 500 kbit/s / 2 Mbit/s against the board's `CAN_FD_TEST` build | Board with the FD build, WeAct | **working** on the WeAct (2026-12-26) |
+| - | CAN FD test (not NMEA 2000): 500 kbit/s / 2 Mbit/s against the board's `CAN_FD_TEST` build | Board with the FD build, WeAct | **working** on the WeAct and the PCAN-USB FD (2026-12-26) |
 
 ## Stage 1: what works
 
@@ -496,7 +496,7 @@ hardware (`pytest`).
 
 The WeAct's transmitter delay compensation is left to its firmware; this
 code does not set it. The PCAN-USB FD (`--adapter pcan-fd`) uses the board's
-own timing through python-can; not yet tried.
+own timing through python-can (`PCAN_FD_TIMING` in `bench.py`).
 
 Only on the bench: never on a bus with real equipment, and never with a
 classic-only device on the bus, which would destroy the FD frames with error
@@ -544,6 +544,35 @@ RESULT PASS: 3 passed, 0 failed
   opened went out at the start.
 - Round trip 5.7 ms median: unconfirmed, mostly USB and the board printing
   its `fd R` line before it sends the echo.
+
+### Three devices on the bus (2026-12-26, PCAN-USB FD and WeAct)
+
+A Y cable added the PCAN-USB FD: board + Click, WeAct, PCAN-USB FD. CANH to
+CANL with everything unplugged: about 65 Ω (two terminators; the rest
+unconfirmed, contacts and leads). Each run used one adapter; the other was
+connected but not opened, so it stayed off the bus. Board reset a few
+seconds before each run. Only the end of each output was captured.
+
+PCAN-USB FD (`--adapter pcan-fd`, the board's timing), first run of this
+path:
+
+```
+[PASS] 1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second: 23 good, 0 bad in 20 s, counters [1]..[23], gaps 0
+[PASS] 2 every PC frame echoed back intact (FD, BRS, 64 bytes): sent 98, echoed 98, missing 0, bad 0, send failed 0, round trip median 5.7 ms, max 11.7 ms
+[PASS] 3 no error frames and no other frames: error frames 0, other frames 0
+
+RESULT PASS: 3 passed, 0 failed
+```
+
+WeAct again (`--adapter weact`), the PCAN-USB FD idle:
+
+```
+[PASS] 1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second: 23 good, 0 bad in 20 s, counters [1]..[23], gaps 0
+[PASS] 2 every PC frame echoed back intact (FD, BRS, 64 bytes): sent 98, echoed 98, missing 0, bad 0, send failed 0, round trip median 5.7 ms, max 7.9 ms
+[PASS] 3 no error frames and no other frames: error frames 0, other frames 0
+
+RESULT PASS: 3 passed, 0 failed
+```
 
 ## Things to know about `nmea2000`
 
