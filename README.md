@@ -81,7 +81,7 @@ test" below).
 |---|---|---|---|
 | 1 | Install; decode frames offline; simulated two-node bus | Nothing | **done** (2026-11-28) |
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
-| 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct) |
+| 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct, 2026-12-27 on a PCAN-USB FD with the WeAct sniffing) |
 | 4 | GUI | Stages 2 and 3 | |
 | - | CAN FD test (not NMEA 2000): 500 kbit/s / 2 Mbit/s against the board's `CAN_FD_TEST` build | Board with the FD build, WeAct | **working** on the WeAct and the PCAN-USB FD (2026-12-26) |
 
@@ -446,6 +446,52 @@ Check 2 passing also shows the echo filter works: the checker did not take
 its own Address Claim, handed back by the adapter, for another device's.
 The same checker passed 8/8 against the board on a PCAN-USB on 2026-12-06
 (h723zg-n2k, `docs/n2k-bring-up-notes.md`, Phase 2).
+
+### Three devices on the bus (2026-12-27, WeAct sniffing, PCAN-USB FD checking)
+
+Same bus as the CAN FD runs: the board + Click, the WeAct and the PCAN-USB
+FD on a Y cable, about 65 ohm. The board ran the NMEA 2000 build
+(`CAN_TRANSCEIVER=ON`, FDCAN1 at 80 MHz), flashed about 12 s before the
+sniffer opened. For the first time two adapters were open at once, both in
+normal (acknowledging) mode, in two windows:
+
+```
+Window 1:  .venv\Scripts\python.exe scripts\n2k_sniff.py --adapter weact --log captures\three_node.txt
+Window 2:  .venv\Scripts\python.exe scripts\n2k_check_node.py --adapter pcan-fd --heartbeat --conflict
+```
+
+The checker passed 8/8 on the PCAN-USB FD, with the same output as on
+2026-12-25 apart from the build date, SIDs and headings:
+
+```
+[PASS] 6 PGN 127250 about once a second, SID counting up: 5 in 5 s, SIDs [32, 33, 34, 35, 36]
+...
+[PASS] 8 node moves to a new address after losing a conflict: claimed 23
+
+RESULT PASS: 8 passed, 0 failed
+```
+
+The sniffer's log, `captures\three_node.txt`, has 144 frames over 89 s:
+
+- the board's backlog (address claim, heading SIDs 0 to 11, heartbeat)
+  within 5 ms of the WeAct opening;
+- then one heading a second, 101 in all, SIDs 0 to 100, none missing;
+- every frame of the checker's run: its claim of 90, its requests, the
+  board's answers;
+- the conflict: the checker's claim of 22 at 12:12:13.642, the board's
+  claim of 23 at 12:12:13.649, and headings from 23 straight after.
+
+The board's console (COM10) matches the log frame for frame:
+`tx full 0, fifo lost 0, queue full 0` throughout, and TEC down from 128 to
+0 once the adapters acknowledged. Its heartbeats went out exactly 60 s
+apart. They are 58 s apart in the sniffer log only because the first one
+waited in the board's queue until the WeAct opened.
+
+The sniffer's summary line was not recorded. YD RAW holds only data frames,
+so the log does not show the error-frame count. The full checker output, a
+timeline of the log and the console lines are in h723zg-n2k,
+`docs/n2k-bring-up-notes.md`, "Classic NMEA 2000 run with three devices on
+the bus".
 
 ## CAN FD test
 
