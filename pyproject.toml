@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "n2k-pc-tools"
 version = "0.1.0"
-description = "Windows PC tools for NMEA 2000 bench work: sniffer, test node, later a GUI"
+description = "PC tools for CAN, CAN FD and NMEA 2000 bench work: sniffer with DBC decoding, test node, node checker"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,6 +14,7 @@ dependencies = [
     "nmea2000>=2026.11.4",          # canboat-based decode/encode, N2KDevice (address claim)
     "python-can[pcan,gs-usb]>=4.6.1,<5",   # PEAK PCAN-USB; gs-usb: candleLight adapters (WeAct)
     "libusb>=1.0.27",                      # the libusb DLL that gs_usb needs on Windows
+    "cantools>=46",                        # DBC (and KCD, SYM, ARXML) decoding for the sniffer
 ]
 
 # python-can interface for candleLight adapters: no echoes, wall-clock time.
