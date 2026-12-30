@@ -8,3 +8,7 @@ dist/
 .mypy_cache/
 *.log
 captures/
+
+# DBC files are often someone else's: only the one written for this project is kept
+*.dbc
+!dbc/h723zg_fd_test.dbc

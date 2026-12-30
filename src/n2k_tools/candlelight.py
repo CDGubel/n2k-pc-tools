@@ -33,6 +33,10 @@ the Linux gs_usb driver and the candleLight firmware use:
 In FD mode the adapter runs without hardware timestamps (wall-clock time is
 used anyway), so frames carry no timestamp field.
 
+``listen_only=True`` starts the channel with the gs_usb mode flag
+LISTEN_ONLY (bit 0): the adapter receives but never drives the bus, so it
+does not acknowledge frames either. Sending is then refused here as well.
+
 Registered as the python-can interface ``gs_usb_n2k`` (entry point in
 pyproject.toml), so N2KDevice.for_python_can("gs_usb_n2k", 0, ...) works.
 The channel is the adapter's index among the candleLight adapters found, 0
@@ -73,7 +77,10 @@ BREQ_BT_CONST_EXT = 11
 MODE_RESET, MODE_START = 0, 1
 FEATURE_FD = 1 << 8
 FEATURE_BT_CONST_EXT = 1 << 10
+MODE_FLAG_LISTEN_ONLY = 1 << 0
+MODE_FLAG_HW_TIMESTAMP = 1 << 4
 MODE_FLAG_FD = 1 << 8
+FEATURE_LISTEN_ONLY = 1 << 0
 FLAG_FD, FLAG_BRS, FLAG_ESI = 1 << 1, 1 << 2, 1 << 3
 ECHO_ID_RX = 0xFFFFFFFF
 CAN_EFF_FLAG, CAN_RTR_FLAG, CAN_ERR_FLAG = 0x80000000, 0x40000000, 0x20000000
@@ -173,6 +180,19 @@ def unpack_frame(raw: bytes) -> tuple[int, can.Message]:
     )
 
 
+def start_flags(feature: int, fd: bool, listen_only: bool) -> int:
+    """gs_usb mode flags to start the channel with. Classic mode keeps the
+    hardware timestamps the gs_usb package asks for by default; FD mode runs
+    without them. Raises if the adapter cannot do what is asked."""
+    flags = MODE_FLAG_FD if fd else MODE_FLAG_HW_TIMESTAMP
+    if listen_only:
+        if not feature & FEATURE_LISTEN_ONLY:
+            raise CanInitializationError(
+                f"this candleLight adapter does not report listen-only (feature 0x{feature:08X})")
+        flags |= MODE_FLAG_LISTEN_ONLY
+    return flags
+
+
 def probe(index: int = 0, bitrate: int = 500_000, data_bitrate: int = 2_000_000) -> str:
     """The adapter's FD limits and the timing it would get, as text.
     Only control reads: the CAN channel is not started."""
@@ -200,11 +220,13 @@ def probe(index: int = 0, bitrate: int = 500_000, data_bitrate: int = 2_000_000)
 
 class WallClockGsUsbBus(GsUsbBus):
     """GsUsbBus without echoes, with wall-clock timestamps, with its own bit
-    timing, and with CAN FD (``fd=True, data_bitrate=...``)."""
+    timing, with CAN FD (``fd=True, data_bitrate=...``) and with
+    ``listen_only=True``."""
 
     # Same steps as GsUsbBus.__init__ (python-can 4.6), except the timing.
     def __init__(self, channel, bitrate: int = 250_000, index=None, can_filters=None,
-                 fd: bool = False, data_bitrate: int | None = None, **kwargs):
+                 fd: bool = False, data_bitrate: int | None = None,
+                 listen_only: bool = False, **kwargs):
         self._is_shutdown = False
         index = channel if index is None else index
         devs = GsUsb.scan()
@@ -218,14 +240,16 @@ class WallClockGsUsbBus(GsUsbBus):
         self._fd = fd
         self._bitrate = bitrate
         self._data_bitrate = data_bitrate
+        self.listen_only = listen_only
         self.timing = None          # (nominal, data) as (brp, tseg1, tseg2, sjw), for printing
 
         if fd:
             self._start_fd(bitrate, data_bitrate)
         else:
+            flags = start_flags(self.gs_usb.device_capability.feature, False, listen_only)
             nominal = bit_timing(self.gs_usb.device_capability, bitrate)
             self._set_timing(BREQ_BITTIMING, nominal)
-            self.gs_usb.start()
+            self.gs_usb.start(flags)
             self.timing = (nominal, None)
         can.BusABC.__init__(self, channel=channel, can_filters=can_filters, **kwargs)
 
@@ -249,15 +273,18 @@ class WallClockGsUsbBus(GsUsbBus):
             dev.ctrl_transfer(0xC1, BREQ_BT_CONST_EXT, 0, 0, 72))
         nominal = bit_timing(nominal_limits, bitrate)
         data_phase = bit_timing(data_limits, data_bitrate, DATA_SAMPLE_POINT, sjw=None)
+        flags = start_flags(feature, True, self.listen_only)
 
         dev.reset()                 # as GsUsb.start() does, so it can be restarted
         self._set_timing(BREQ_BITTIMING, nominal)
         self._set_timing(BREQ_DATA_BITTIMING, data_phase)
-        dev.ctrl_transfer(0x41, BREQ_MODE, 0, 0, struct.pack("<II", MODE_START, MODE_FLAG_FD))
-        self.gs_usb.device_flags = MODE_FLAG_FD
+        dev.ctrl_transfer(0x41, BREQ_MODE, 0, 0, struct.pack("<II", MODE_START, flags))
+        self.gs_usb.device_flags = flags
         self.timing = (nominal, data_phase)
 
     def send(self, msg: can.Message, timeout=None) -> None:
+        if self.listen_only:
+            raise can.CanOperationError("this adapter was opened listen-only: it cannot send")
         if not self._fd:
             if msg.is_fd:
                 raise can.CanOperationError("FD frame on a bus opened without fd=True")

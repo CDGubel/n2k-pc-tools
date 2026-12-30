@@ -43,6 +43,7 @@ Then:
 | To | Run | Needs |
 |---|---|---|
 | See it work with no hardware | `python scripts\sim_bus_demo.py` | Nothing. Ends with `RESULT: PASS` |
+| Sniff CAN, CAN FD or NMEA 2000, with DBC decoding | `python scripts\can_sniff.py --adapter weact --n2k` (more under [Stage 4](#stage-4-step-1-the-sniffer-engine-and-can_sniffpy)) | An adapter on a bus, or `--replay` a log |
 | Watch a bus | `python scripts\n2k_sniff.py --adapter weact` (add `--log captures\run.txt` to save it) | An adapter on a bus |
 | Check the board | `python scripts\n2k_check_node.py --adapter pcan --heartbeat --conflict` | The h723zg-n2k board on the bus. 8 PASS/FAIL checks, about 75 s |
 | Be a node | `python scripts\n2k_node.py --adapter pcan` | An adapter on a bus |
@@ -114,7 +115,8 @@ goes through `src/n2k_tools/candlelight.py`, a python-can interface
 It also adds CAN FD, which python-can's `gs_usb` does not have (see "CAN FD
 test" below).
 
-`--listen-only` (sniffer) works on the PCANs only.
+`n2k_sniff.py --listen-only` works on the PCANs only. The newer `can_sniff.py`
+is listen-only by default on every adapter, the WeAct included.
 
 ## Stage plan
 
@@ -123,7 +125,7 @@ test" below).
 | 1 | Install; decode frames offline; simulated two-node bus | Nothing | **done** (2026-11-28) |
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
 | 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct, 2026-12-27 on a PCAN-USB FD with the WeAct sniffing) |
-| 4 | GUI | Stages 2 and 3 | |
+| 4 | GUI: a sniffer for CAN, CAN FD and NMEA 2000 with DBC decoding, then more | Stages 2 and 3 | **step 1 working** (2026-12-30): the engine and `can_sniff.py`, no window yet |
 | - | CAN FD test (not NMEA 2000): 500 kbit/s / 2 Mbit/s against the board's `CAN_FD_TEST` build | Board with the FD build, WeAct | **working** on the WeAct and the PCAN-USB FD (2026-12-26) |
 
 ## Stage 1: what works
@@ -660,6 +662,163 @@ WeAct again (`--adapter weact`), the PCAN-USB FD idle:
 
 RESULT PASS: 3 passed, 0 failed
 ```
+
+## Stage 4, step 1: the sniffer engine and `can_sniff.py`
+
+The GUI will be a sniffer first: CAN, CAN FD and NMEA 2000, with DBC
+decoding, on Windows now and Linux later. Step 1 is everything except the
+window: `src/n2k_tools/sniff/`, and a command-line sniffer on top of it.
+
+| Module | Does |
+|---|---|
+| `frame.py` | One frame, the same whatever adapter or log it came from: ID (11 or 29 bit), FD, BRS, ESI, up to 64 bytes, error frames |
+| `bus.py` | Opens any adapter, classic or CAN FD, at any bit rate. **Listen-only by default** |
+| `decode.py` | DBC decoding with [`cantools`](https://github.com/cantools/cantools) (also KCD, SYM, ARXML), then NMEA 2000 with `nmea2000`, Fast Packet included. Anything else is shown raw |
+| `logs.py` | Writes and reads candump `.log` (CAN and CAN FD, the Linux format) and YD RAW (NMEA 2000) |
+| `engine.py` | Reads the bus in a background thread, decodes, and keeps a table per ID and per message (count, rate, latest values). It never sends a frame |
+
+`can_sniff.py` never sends either. Listen-only means the adapter doesn't
+acknowledge frames. That suits a bus where another node acknowledges, such
+as the three-device bench or a real boat bus. With only the board and one
+adapter, add `--normal`: otherwise the board's frames go unacknowledged and
+it goes error passive.
+
+| To | Run |
+|---|---|
+| NMEA 2000 on the WeAct, logged to YD RAW | `python scripts\can_sniff.py --adapter weact --n2k --log captures\n2k.txt` |
+| The board's CAN FD test on the PCAN-USB FD, with its DBC, logged to candump | `python scripts\can_sniff.py --adapter pcan-fd --fd --dbc dbc\h723zg_fd_test.dbc --log captures\fd.log` |
+| Other bit rates | add `--bitrate 500000` (and `--data-bitrate 4000000` with `--fd`) |
+| Replay a log, no adapter | `python scripts\can_sniff.py --replay captures\fd.log --dbc dbc\h723zg_fd_test.dbc` (`--speed 1` for real time) |
+| On Linux (not yet tried) | `--adapter socketcan:can0`. The bit rates and listen-only are set with `ip link`; the sniffer prints the command |
+
+Each frame prints on one line, decoded where possible. At the end comes a
+table per ID (count, rate) and per message (latest values).
+
+`dbc/h723zg_fd_test.dbc` describes the board's CAN FD test frames, written
+for this project. Other DBC files are often someone else's, so
+`.gitignore` keeps any other `.dbc` out of the repo. `tests/test_sniff_decode.py`
+can check the decoder against a DBC of your own, without adding it: set
+`N2K_TEST_DBC` to its path and run `python -m pytest`.
+
+### Bench results (2026-12-30)
+
+Bus: the board (h723zg-n2k) + Click, the WeAct and the PCAN-USB FD on the Y
+cable. The sniffer always ran on the WeAct.
+
+**S1, the WeAct listen-only, nobody else acknowledging.** Board on its NMEA
+2000 build, PCAN-USB FD connected but not opened:
+`can_sniff.py --adapter weact --n2k --duration 30`.
+
+```
+14:43:29.148  18EEFF16            [ 8]  PGN 60928 ISO Address Claim  22 -> all P6  uniqueNumber=2, ...
+14:43:29.148  18EEFF16            [ 8]  PGN 60928 ISO Address Claim  22 -> all P6  uniqueNumber=2, ...
+...   (the same frame, about every 0.6 ms)
+
+sniffer: 39788 frames (0 FD), 39788 decoded messages, 0 not decoded, 0 error frames, 0 with problems, in 25.4 s
+```
+
+The board's console at the same time:
+
+```
+n2k | address 22 | can tx 16 rx 0, tx full 234476, fifo lost 0, queue full 0 | TEC 128 REC 0 bus-off 0 | ...
+n2k | address 22 | can tx 16 rx 0, tx full 244454, fifo lost 0, queue full 0 | TEC 128 REC 0 bus-off 0 | ...
+```
+
+- The board's first frame never got an acknowledgement: `can tx` stays at 16
+  (its transmit queue) and TEC at 128. That shows the listen-only WeAct sent
+  no acknowledgement.
+- Its CAN controller resent that one frame about 1,570 times a second, the
+  bus fully busy. The WeAct received every resend as a whole frame.
+  Unconfirmed: an error-passive sender flags the missing acknowledgement with
+  recessive bits, which a listener doesn't see.
+- The sniffer kept up with that rate, with nothing lost.
+
+**S2, the WeAct in normal mode.** `can_sniff.py --adapter weact --n2k --normal --duration 30`,
+right after S1:
+
+```
+14:46:40.723  18EEFF16            [ 8]  PGN 60928 ISO Address Claim  22 -> all P6  uniqueNumber=2, ...
+14:46:40.724  18EEFF16            [ 8]  PGN 60928 ISO Address Claim  22 -> all P6  uniqueNumber=2, ...
+14:46:40.724  09F11216            [ 8]  PGN 127250 Vessel Heading  22 -> all P2  sid=0, heading=0 rad, reference=True
+...
+14:46:40.901  09F11216            [ 8]  PGN 127250 Vessel Heading  22 -> all P2  sid=52, heading=0.9076 rad, reference=True
+14:46:41.274  09F11216            [ 8]  PGN 127250 Vessel Heading  22 -> all P2  sid=106, heading=6.2657 rad, reference=True
+14:46:42.274  09F11216            [ 8]  PGN 127250 Vessel Heading  22 -> all P2  sid=107, heading=0 rad, reference=True
+...
+14:46:51.442  1DF01116            [ 8]  PGN 126993 Heartbeat  22 -> all P7  dataTransmitOffset=60 s, sequenceCounter=6
+```
+
+As soon as the WeAct acknowledged, the board's backlog went out: SIDs 0 to
+52 and a heartbeat (sequence 0). Then one heading a second. SIDs 53 to 105
+and heartbeats 1 to 5 never reached the bus. Unconfirmed: the firmware's
+NMEA 2000 library dropped them while its send buffer was full. That's a
+board matter, the same as on 2026-12-25.
+
+**S3, the WeAct listen-only while the PCAN-USB FD acknowledges.**
+`n2k_sniff.py --adapter pcan-fd` in one window, and in a second
+`can_sniff.py --adapter weact --n2k --log captures\s3.txt --duration 30`.
+The log, replayed:
+
+```
+sniffer: 31 frames (0 FD), 31 decoded messages, 0 not decoded, 0 error frames, 0 with problems, in 0.0 s
+  per ID:
+    09F11216                30 frames    1.0/s  PGN 127250 Vessel Heading
+    1DF01116                 1 frames        -  PGN 126993 Heartbeat
+```
+
+SIDs 124 to 153, none missing. This is how the sniffer is meant to run on a
+bus with other nodes.
+
+**S5, CAN FD with the DBC.** The board on its `CAN_FD_TEST` build.
+`can_fd_test.py --adapter pcan-fd --duration 30` in one window, and in a
+second, listen-only:
+`can_sniff.py --adapter weact --fd --dbc dbc\h723zg_fd_test.dbc --log captures\s5.log --duration 25`.
+
+```
+15:37:26.491  00FD0032 FD BRS     [64]  FdTestPc  Counter=14, Byte4=18, Byte5=19, Byte63=77
+15:37:26.496  00FD0116 FD BRS     [64]  FdTestEcho  Counter=14, Byte4=18, Byte5=19, Byte63=77
+15:37:26.500  00FD0016 FD BRS     [64]  FdTestBoard  Counter=12, Byte4=16, Byte5=17, Byte63=75
+...
+log: 276 frames written to captures\s5.log
+
+sniffer: 276 frames (276 FD), 276 decoded messages, 0 not decoded, 0 error frames, 0 with problems, in 25.3 s
+  per ID:
+    00FD0016 FD BRS         25 frames    1.0/s  FdTestBoard
+    00FD0032 FD BRS        126 frames    5.0/s  FdTestPc
+    00FD0116 FD BRS        125 frames    5.0/s  FdTestEcho
+  per message (latest values):
+    dbc 00FD0016 FdTestBoard             25  Counter=36, Byte4=40, Byte5=41, Byte63=99
+    dbc 00FD0032 FdTestPc               126  Counter=136, Byte4=140, Byte5=141, Byte63=199
+    dbc 00FD0116 FdTestEcho             125  Counter=135, Byte4=139, Byte5=140, Byte63=198
+```
+
+`can_fd_test.py` on the PCAN-USB FD at the same time:
+
+```
+other 00000001 [4] classic #0
+board 00FD0016 [64] FD BRS ESI #1 data ok
+...
+[PASS] 1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second: 38 good, 0 bad in 30 s, counters [1]..[38], gaps 0
+[PASS] 2 every PC frame echoed back intact (FD, BRS, 64 bytes): sent 148, echoed 148, missing 0, bad 0, send failed 0, round trip median 6.7 ms, max 31.3 ms
+[FAIL] 3 no error frames and no other frames: error frames 0, other frames 1
+
+RESULT FAIL: 2 passed, 1 failed
+```
+
+- Every signal matches the pattern: Byte4 = Counter + 4 and Byte63 =
+  Counter + 63, modulo 256.
+- The "other" frame (classic, ID 1, 4 zero bytes, at the start) was most
+  likely a PEAK status message, not CAN traffic. PCAN-Basic marks those with
+  a STATUS flag that python-can ignores, so it arrives looking like a frame.
+  The listen-only WeAct saw nothing like it on the bus. Unconfirmed; a
+  follow-up.
+- Two echoes took 29 ms and 19 ms (15:37:34.520 and 15:37:44.510), exactly
+  10 s apart, as are the board's status lines. Unconfirmed: printing them
+  delays the echo.
+
+**S6, replaying the S5 log.** `can_sniff.py --replay captures\s5.log --dbc dbc\h723zg_fd_test.dbc --quiet`
+gave the same summary as S5, all of it: 276 frames, the same rows and
+latest values. The candump `.log` keeps CAN FD frames whole.
 
 ## Things to know about `nmea2000`
 

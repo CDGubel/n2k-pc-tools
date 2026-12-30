@@ -1,0 +1,43 @@
+VERSION "h723zg-n2k CAN FD test frames, written for n2k-pc-tools"
+
+
+NS_ :
+
+BS_:
+
+BU_: BOARD PC
+
+
+BO_ 2164064278 FdTestBoard: 64 BOARD
+ SG_ Counter : 0|32@1+ (1,0) [0|4294967295] "" PC
+ SG_ Byte4 : 32|8@1+ (1,0) [0|255] "" PC
+ SG_ Byte5 : 40|8@1+ (1,0) [0|255] "" PC
+ SG_ Byte63 : 504|8@1+ (1,0) [0|255] "" PC
+
+BO_ 2164064306 FdTestPc: 64 PC
+ SG_ Counter : 0|32@1+ (1,0) [0|4294967295] "" BOARD
+ SG_ Byte4 : 32|8@1+ (1,0) [0|255] "" BOARD
+ SG_ Byte5 : 40|8@1+ (1,0) [0|255] "" BOARD
+ SG_ Byte63 : 504|8@1+ (1,0) [0|255] "" BOARD
+
+BO_ 2164064534 FdTestEcho: 64 BOARD
+ SG_ Counter : 0|32@1+ (1,0) [0|4294967295] "" PC
+ SG_ Byte4 : 32|8@1+ (1,0) [0|255] "" PC
+ SG_ Byte5 : 40|8@1+ (1,0) [0|255] "" PC
+ SG_ Byte63 : 504|8@1+ (1,0) [0|255] "" PC
+
+
+CM_ "The frames of the h723zg-n2k firmware's CAN FD test build (CAN_FD_TEST=ON): 500 kbit/s arbitration, 2 Mbit/s data, 64 bytes, FD with bit rate switching. Bytes 0 to 3 are a counter (little-endian); every byte i is (counter + i) AND 0xFF, so Byte4 = Counter + 4 and Byte63 = Counter + 63, both modulo 256.";
+CM_ BO_ 2164064278 "Sent by the board once a second.";
+CM_ BO_ 2164064306 "Sent by the PC (scripts/can_fd_test.py); the board echoes each one.";
+CM_ BO_ 2164064534 "The board's echo of a PC frame: the same 64 bytes.";
+CM_ SG_ 2164064278 Counter "Counts up from 1 after reset.";
+
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ "BusType" STRING ;
+BA_DEF_DEF_ "VFrameFormat" "StandardCAN";
+BA_DEF_DEF_ "BusType" "CAN FD";
+BA_ "BusType" "CAN FD";
+BA_ "VFrameFormat" BO_ 2164064278 15;
+BA_ "VFrameFormat" BO_ 2164064306 15;
+BA_ "VFrameFormat" BO_ 2164064534 15;
