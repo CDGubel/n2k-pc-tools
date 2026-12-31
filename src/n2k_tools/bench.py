@@ -66,8 +66,20 @@ ADAPTERS: dict[str, dict] = {
         "options": {},
     },
 }
-NODE_ADAPTER = "pcan"         # default for the PC node and the checker
-SNIFFER_ADAPTER = "pcan-fd"   # default for the sniffer
+# Defaults. The classic PCAN-USB is optional: the bench now runs with the
+# PCAN-USB FD and the WeAct, so a node or checker and a sniffer each get one.
+NODE_ADAPTER = "pcan-fd"      # default for the PC node and the checker
+SNIFFER_ADAPTER = "weact"     # default for n2k_sniff.py
+
+
+def require_or_exit(adapter: str) -> None:
+    """Stop the script with a plain sentence if ``adapter`` isn't plugged in
+    or another program has it (see adapters.py)."""
+    from n2k_tools.adapters import AdapterUnavailable, require
+    try:
+        require(adapter)
+    except AdapterUnavailable as e:
+        raise SystemExit(f"--adapter {adapter}: {e}") from None
 
 
 def open_bus(adapter: str, listen_only: bool = False) -> can.BusABC:
@@ -76,6 +88,7 @@ def open_bus(adapter: str, listen_only: bool = False) -> can.BusABC:
     Normal mode acknowledges frames (needed on a two-node bench bus).
     listen_only never drives the bus; only the PCANs support it here.
     """
+    require_or_exit(adapter)
     a = ADAPTERS[adapter]
     options = dict(a["options"])
     if a["interface"] == "pcan_n2k":
@@ -90,6 +103,7 @@ def open_fd_bus(adapter: str) -> can.BusABC:
 
     Only for the CAN FD test, never for NMEA 2000 (classic CAN only).
     """
+    require_or_exit(adapter)
     a = ADAPTERS[adapter]
     if a["interface"] == "gs_usb_n2k":
         return can.Bus(interface=a["interface"], channel=a["channel"], fd=True,

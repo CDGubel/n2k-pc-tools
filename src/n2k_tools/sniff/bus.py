@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 
 import can
 
+from n2k_tools.adapters import require
 from n2k_tools.bench import ADAPTERS, PCAN_FD_TIMING
 
 CLASSIC_BITRATE = 250_000           # NMEA 2000
@@ -33,7 +34,8 @@ DATA_SAMPLE_POINT = 75.0
 
 
 def adapter_names() -> list[str]:
-    """The adapter names to offer, in display order."""
+    """The adapter names to offer, in display order (all of them, plugged in
+    or not; adapters.find_all() says which are there)."""
     return [*ADAPTERS, "socketcan:can0"]
 
 
@@ -119,6 +121,9 @@ def open_bus(config: BusConfig) -> can.BusABC:
         return can.Bus(interface="socketcan", channel=c.adapter.split(":", 1)[1], fd=c.fd)
 
     a = ADAPTERS[c.adapter]
+    if kind == "pcan" and c.fd and c.adapter != "pcan-fd":
+        raise ValueError(f"{a['label']} cannot do CAN FD")
+    require(c.adapter)          # AdapterUnavailable: missing or in use
     if kind == "gs_usb":
         return can.Bus(interface=a["interface"], channel=a["channel"], fd=c.fd,
                        bitrate=c.bitrate, data_bitrate=c.data_bitrate,
@@ -128,8 +133,6 @@ def open_bus(config: BusConfig) -> can.BusABC:
     state = can.BusState.PASSIVE if c.listen_only else can.BusState.ACTIVE
     device_id = a["options"]["device_id"]
     if c.fd:
-        if c.adapter != "pcan-fd":
-            raise ValueError(f"{a['label']} cannot do CAN FD")
         return can.Bus(interface=a["interface"], channel=a["channel"], device_id=device_id,
                        fd=True, state=state, **_pcan_fd_timing(c.bitrate, c.data_bitrate))
     return can.Bus(interface=a["interface"], channel=a["channel"], device_id=device_id,
