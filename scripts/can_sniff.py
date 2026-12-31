@@ -22,6 +22,7 @@ import sys
 import time
 from pathlib import Path
 
+from n2k_tools.adapters import AdapterUnavailable
 from n2k_tools.pcan import status_summary
 from n2k_tools.sniff.bus import BusConfig, adapter_names, config_notes, open_bus
 from n2k_tools.sniff.decode import DbcDecoder, DecoderChain, N2kDecoder
@@ -118,7 +119,11 @@ def main() -> int:
                   f"{f', logging to {args.log}' if args.log else ''}")
             for note in config_notes(config):
                 print(f"  note: {note}")
-            bus = open_bus(config)
+            try:
+                bus = open_bus(config)
+            except AdapterUnavailable as e:
+                print(f"--adapter {args.adapter}: {e}")
+                return 2
             engine.start(bus, channel=args.adapter)
             while not args.duration or time.monotonic() - t_start < args.duration:
                 time.sleep(0.1)

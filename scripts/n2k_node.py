@@ -24,6 +24,7 @@ from n2k_tools.bench import (
     MANUFACTURER_CODE,
     ADAPTERS,
     NODE_ADAPTER,
+    require_or_exit,
     NODE_UNIQUE_NUMBER,
 )
 
@@ -126,6 +127,7 @@ if __name__ == "__main__":
     ap.add_argument("--address", type=int, default=100,
                     help="preferred source address on first run (default 100)")
     args = ap.parse_args()
+    require_or_exit(args.adapter)
     try:
         asyncio.run(main(args.duration, args.address, args.adapter))
     except KeyboardInterrupt:

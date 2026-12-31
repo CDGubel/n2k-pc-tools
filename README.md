@@ -43,10 +43,11 @@ Then:
 | To | Run | Needs |
 |---|---|---|
 | See it work with no hardware | `python scripts\sim_bus_demo.py` | Nothing. Ends with `RESULT: PASS` |
+| See which adapters are plugged in | `python scripts\n2k_adapters.py` | Nothing. Opens no bus |
 | Sniff CAN, CAN FD or NMEA 2000, with DBC decoding | `python scripts\can_sniff.py --adapter weact --n2k` (more under [Stage 4](#stage-4-step-1-the-sniffer-engine-and-can_sniffpy)) | An adapter on a bus, or `--replay` a log |
 | Watch a bus | `python scripts\n2k_sniff.py --adapter weact` (add `--log captures\run.txt` to save it) | An adapter on a bus |
-| Check the board | `python scripts\n2k_check_node.py --adapter pcan --heartbeat --conflict` | The h723zg-n2k board on the bus. 8 PASS/FAIL checks, about 75 s |
-| Be a node | `python scripts\n2k_node.py --adapter pcan` | An adapter on a bus |
+| Check the board | `python scripts\n2k_check_node.py --adapter pcan-fd --heartbeat --conflict` | The h723zg-n2k board on the bus. 8 PASS/FAIL checks, about 75 s |
+| Be a node | `python scripts\n2k_node.py --adapter pcan-fd` | An adapter on a bus |
 | CAN FD test | `python scripts\can_fd_test.py --adapter weact` | The board's CAN FD test build |
 | Run the unit tests | `python -m pip install -e .[dev]`, then `python -m pytest` | Nothing |
 
@@ -77,16 +78,40 @@ py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 ```
 
-Check that the PCAN adapters are visible (nothing is opened):
+Check which adapters are plugged in (nothing is opened):
 
 ```
-.venv\Scripts\python.exe -c "import can; print(can.detect_available_configs(interfaces=['pcan']))"
+.venv\Scripts\python.exe scripts\n2k_adapters.py
 ```
 
-Check that a candleLight adapter (WeAct) is visible (nothing is opened):
+It lists PEAK adapters (device ID, CAN FD or not, free or in use by another
+program), candleLight adapters such as the WeAct, and other CAN adapters
+these tools can't use, with their driver state on Windows. It ends with the
+`--adapter` names and whether each is ready. On 2026-12-31:
 
 ```
-.venv\Scripts\python.exe -c "import n2k_tools.candlelight; from gs_usb.gs_usb import GsUsb; print(GsUsb.scan())"
+PEAK:
+  PCAN-USB FD, device ID 0, CAN FD, free  (--adapter pcan-fd)
+candleLight:
+  candleLight adapter, gs_usb index 0, serial 207333914C45500B2  (--adapter weact)
+Other CAN adapters (these tools can't use them):
+  ZLG USBCAN-I/II or a copy ("ZLG USBCAN"), USB 0471:1200, driver not working (Windows code 39), not supported here
+
+--adapter names:
+  pcan     PCAN-USB (device ID 255) not found
+  pcan-fd  ready
+  weact    ready
+```
+
+The ZLG board is a USBCAN-II-style adapter of unknown origin. Its Windows
+driver doesn't load on Windows 11 (code 39), and these tools don't support
+it. `--quick` skips the search for other adapters, which takes about 2 s.
+
+When a script's `--adapter` isn't plugged in, or another program has it
+open, the script says so and lists what it found, for example:
+
+```
+--adapter pcan: PCAN-USB (device ID 255) not found. Found: PCAN-USB FD, device ID 0, CAN FD, free  (--adapter pcan-fd); candleLight adapter, gs_usb index 0, serial 207333914C45500B2  (--adapter weact).
 ```
 
 ### Adapters
@@ -95,9 +120,14 @@ Every script takes `--adapter` (names in `src/n2k_tools/bench.py`):
 
 | `--adapter` | Adapter | Default for |
 |---|---|---|
-| `pcan` | PEAK PCAN-USB, device ID 255 | `n2k_node.py`, `n2k_check_node.py` |
-| `pcan-fd` | PEAK PCAN-USB FD, device ID 0, in classic CAN mode | `n2k_sniff.py` |
-| `weact` | WeAct USB to CAN V2 with candleLight firmware, the first candleLight adapter found | |
+| `pcan` | PEAK PCAN-USB, device ID 255. Optional: not on the bench since 2026-12-30 | |
+| `pcan-fd` | PEAK PCAN-USB FD, device ID 0 (classic CAN, or CAN FD where a script asks for it) | `n2k_node.py`, `n2k_check_node.py` |
+| `weact` | WeAct USB to CAN V2 with candleLight firmware, the first candleLight adapter found | `n2k_sniff.py`, `can_fd_test.py` |
+
+With these defaults a node or checker and a sniffer run side by side, each on
+its own adapter, without `--adapter`. Until 2026-12-30 the node and the
+checker used the classic PCAN-USB and `n2k_sniff.py` the PCAN-USB FD; the
+older runs below still show that.
 
 PCANs are picked by device ID, so plug-in order does not matter. The WeAct
 goes through `src/n2k_tools/candlelight.py`, a python-can interface
