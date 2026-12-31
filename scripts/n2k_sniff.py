@@ -24,6 +24,7 @@ from pathlib import Path
 from nmea2000 import NMEA2000Decoder
 
 from n2k_tools.bench import ADAPTERS, BITRATE, SNIFFER_ADAPTER, open_bus, split_id, yd_raw_line
+from n2k_tools.pcan import status_summary
 
 
 def summary(message) -> str:
@@ -102,6 +103,8 @@ def main() -> None:
                        f"; adapter status 0x{status:X} ({'OK' if status == 0 else 'see PCAN-Basic codes'})")
         print(f"\nsniffer: {frames} frames, {messages} messages, {errors} error frames "
               f"in {elapsed:.1f} s{status_text}")
+        if line := status_summary(bus):
+            print(line)
         for (pgn, src), n in sorted(per_pgn.items()):
             print(f"  PGN {pgn:6d} from {src:3d}: {n}")
 

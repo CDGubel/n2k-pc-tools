@@ -22,6 +22,7 @@ import sys
 import time
 from pathlib import Path
 
+from n2k_tools.pcan import status_summary
 from n2k_tools.sniff.bus import BusConfig, adapter_names, config_notes, open_bus
 from n2k_tools.sniff.decode import DbcDecoder, DecoderChain, N2kDecoder
 from n2k_tools.sniff.engine import Engine, Event, Snapshot
@@ -132,6 +133,8 @@ def main() -> int:
         show()
         if bus is not None:
             bus.shutdown()
+            if line := status_summary(bus):
+                print(line)
         if engine.log is not None:
             engine.log.close()
             skipped = f", {engine.log.skipped} skipped (the format can't hold them)" if engine.log.skipped else ""

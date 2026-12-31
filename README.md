@@ -115,6 +115,32 @@ goes through `src/n2k_tools/candlelight.py`, a python-can interface
 It also adds CAN FD, which python-can's `gs_usb` does not have (see "CAN FD
 test" below).
 
+The PCANs go through `src/n2k_tools/pcan.py`, the python-can interface
+`pcan_n2k`. It is python-can's own `pcan` with one change: PEAK's status
+messages are left out of the received frames. PCAN-Basic puts them in the
+receive queue with a STATUS flag that python-can 4.6 ignores, so without this
+they look like classic frames (ID 1 in the S5 run below). The scripts print
+how many were left out, and the last one, at the end of a run. After pulling
+this change, run `pip install -e .` again so python-can finds the new
+interface.
+
+Bench check (2026-12-30): the PCAN-USB FD listened for 5 s at 500 k / 2 M,
+listen-only, while the board was running the classic 250 k build. With the bit
+rates mismatched, nothing could decode and every frame showed up as errors,
+the same with both interfaces. The point of the run was the status message:
+
+| Interface | Board frames | Error frames | "Other" frames | Status messages left out |
+|---|---|---|---|---|
+| `pcan` (python-can's own) | 0 | 8,129 | 1 | not tracked |
+| `pcan_n2k` | 0 | 8,125 | 0 | 1 |
+
+`can_fd_test.py` on the same mismatched bus also printed
+`PEAK status messages (not frames, left out): 1, last: PEAK status ID 00000001 data [00 00 00 00]`
+and no "other" frame. The classic path through `pcan_n2k` works:
+`n2k_check_node.py --adapter pcan-fd` against the board gave
+`RESULT PASS: 6 passed, 0 failed`. A full CAN FD test through `pcan_n2k`, with
+the board on the CAN FD build, hasn't been run yet.
+
 `n2k_sniff.py --listen-only` works on the PCANs only. The newer `can_sniff.py`
 is listen-only by default on every adapter, the WeAct included.
 
@@ -810,8 +836,11 @@ RESULT FAIL: 2 passed, 1 failed
 - The "other" frame (classic, ID 1, 4 zero bytes, at the start) was most
   likely a PEAK status message, not CAN traffic. PCAN-Basic marks those with
   a STATUS flag that python-can ignores, so it arrives looking like a frame.
-  The listen-only WeAct saw nothing like it on the bus. Unconfirmed; a
-  follow-up.
+  The listen-only WeAct saw nothing like it on the bus. The A/B check under
+  "Adapters" later saw the same message (ID 1, four zero bytes) flagged as
+  a status message. Since
+  then `pcan.py` leaves status messages out of the frames (see "Adapters"
+  above); the full CAN FD test hasn't been rerun with it yet.
 - Two echoes took 29 ms and 19 ms (15:37:34.520 and 15:37:44.510), exactly
   10 s apart, as are the board's status lines. Unconfirmed: printing them
   delays the echo.

@@ -17,9 +17,11 @@ dependencies = [
     "cantools>=46",                        # DBC (and KCD, SYM, ARXML) decoding for the sniffer
 ]
 
-# python-can interface for candleLight adapters: no echoes, wall-clock time.
+# python-can interfaces. candleLight adapters: no echoes, wall-clock time.
 [project.entry-points."can.interface"]
 gs_usb_n2k = "n2k_tools.candlelight:WallClockGsUsbBus"
+# PEAK adapters without PCAN-Basic status messages posing as frames.
+pcan_n2k = "n2k_tools.pcan:StatusFilterPcanBus"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
