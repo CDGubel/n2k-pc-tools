@@ -100,3 +100,32 @@ def test_round_trip_all_fd_lengths():
         # The device sends the same layout back, with echo_id RX.
         _, back = cl.unpack_frame(struct.pack("<I", cl.ECHO_ID_RX) + raw[4:])
         assert back.dlc == length and bytes(back.data) == bytes(msg.data)
+
+
+class _FakeGsUsb:
+    def __init__(self):
+        self.gs_usb = object()      # stands for the pyusb device
+        self.stopped = False
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_shutdown_gives_the_usb_device_back(monkeypatch):
+    """Windows allows one handle to the device: a bus that's shut down must
+    close its handle, or the next open in the same program is refused."""
+    released = []
+    monkeypatch.setattr(cl.usb.util, "dispose_resources", released.append)
+    bus = cl.WallClockGsUsbBus.__new__(cl.WallClockGsUsbBus)
+    bus._is_shutdown, bus._periodic_tasks = False, []
+    bus.gs_usb = dev = _FakeGsUsb()
+    bus.shutdown()
+    bus.shutdown()                  # a second call does nothing
+    assert dev.stopped and released == [dev.gs_usb]
+
+
+def test_release_ignores_errors(monkeypatch):
+    def fail(_dev):
+        raise RuntimeError("gone")
+    monkeypatch.setattr(cl.usb.util, "dispose_resources", fail)
+    cl.release(_FakeGsUsb())

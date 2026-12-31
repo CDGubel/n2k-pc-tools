@@ -121,6 +121,16 @@ def _gs_usb_devices() -> list:
         return []
 
 
+def _release(device) -> None:
+    """Close the USB handle reading the serial opened, so the adapter can
+    still be opened afterwards in this program (Windows allows one handle)."""
+    try:
+        from n2k_tools.candlelight import release
+        release(device)
+    except Exception:           # noqa: BLE001 - a fake device in tests, or no libusb
+        pass
+
+
 def _gs_usb_adapter_name(index: int) -> str:
     for name, a in ADAPTERS.items():
         if a["interface"] == "gs_usb_n2k" and a["channel"] == index:
@@ -136,6 +146,7 @@ def find_gs_usb(devices: list | None = None) -> list[Found]:
             serial = d.serial_number
         except Exception:       # noqa: BLE001 - reading the serial needs the device; skip it
             serial = ""
+        _release(d)
         detail = f"gs_usb index {i}" + (f", serial {serial}" if serial else "")
         found.append(Found(kind="gs_usb", name="candleLight adapter", detail=detail,
                            adapter=_gs_usb_adapter_name(i)))

@@ -33,6 +33,12 @@ py -3.13 -m venv .venv
 python -m pip install -e .
 ```
 
+For the sniffer window as well, install the optional `gui` extra (PySide6):
+
+```
+python -m pip install -e .[gui]
+```
+
 In each new terminal, activate the environment again with
 `.venv\Scripts\Activate.ps1`. If PowerShell refuses to run it, first run
 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that
@@ -45,6 +51,7 @@ Then:
 | See it work with no hardware | `python scripts\sim_bus_demo.py` | Nothing. Ends with `RESULT: PASS` |
 | See which adapters are plugged in | `python scripts\n2k_adapters.py` | Nothing. Opens no bus |
 | Sniff CAN, CAN FD or NMEA 2000, with DBC decoding | `python scripts\can_sniff.py --adapter weact --n2k` (more under [Stage 4](#stage-4-step-1-the-sniffer-engine-and-can_sniffpy)) | An adapter on a bus, or `--replay` a log |
+| Sniff in a window | `n2k-sniffer` (after installing `.[gui]`; more under [Stage 4, step 2a](#stage-4-step-2a-the-sniffer-window)) | An adapter on a bus, or a log to replay |
 | Watch a bus | `python scripts\n2k_sniff.py --adapter weact` (add `--log captures\run.txt` to save it) | An adapter on a bus |
 | Check the board | `python scripts\n2k_check_node.py --adapter pcan-fd --heartbeat --conflict` | The h723zg-n2k board on the bus. 8 PASS/FAIL checks, about 75 s |
 | Be a node | `python scripts\n2k_node.py --adapter pcan-fd` | An adapter on a bus |
@@ -66,6 +73,8 @@ measured results, dated.
 | [`python-can`](https://python-can.readthedocs.io/) `[pcan,gs-usb]` | LGPL-3.0 | PCAN-USB and candleLight adapter access |
 | [`gs_usb`](https://github.com/jxltom/gs_usb) (with `pyusb`) | MIT (`pyusb`: BSD) | candleLight adapters such as the WeAct USB to CAN V2 |
 | [`libusb`](https://pypi.org/project/libusb/) | Zlib (the libusb-1.0 DLL it ships: LGPL-2.1) | The USB library `gs_usb` needs on Windows |
+| [`cantools`](https://github.com/cantools/cantools) | MIT | DBC (and KCD, SYM, ARXML) decoding in the sniffer |
+| [`PySide6`](https://doc.qt.io/qtforpython-6/) (Qt for Python), optional: `.[gui]` | LGPL-3.0 | The sniffer window |
 
 ## Set-up
 
@@ -181,7 +190,7 @@ is listen-only by default on every adapter, the WeAct included.
 | 1 | Install; decode frames offline; simulated two-node bus | Nothing | **done** (2026-11-28) |
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
 | 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct, 2026-12-27 on a PCAN-USB FD with the WeAct sniffing) |
-| 4 | GUI: a sniffer for CAN, CAN FD and NMEA 2000 with DBC decoding, then more | Stages 2 and 3 | **step 1 working** (2026-12-30): the engine and `can_sniff.py`, no window yet |
+| 4 | GUI: a sniffer for CAN, CAN FD and NMEA 2000 with DBC decoding, then more | Stages 2 and 3 | **step 1 working** (2026-12-30): the engine and `can_sniff.py`. **step 2a working** (2026-12-31): the window with the per-ID table, checked on the bench |
 | - | CAN FD test (not NMEA 2000): 500 kbit/s / 2 Mbit/s against the board's `CAN_FD_TEST` build | Board with the FD build, WeAct | **working** on the WeAct and the PCAN-USB FD (2026-12-26) |
 
 ## Stage 1: what works
@@ -878,6 +887,108 @@ RESULT FAIL: 2 passed, 1 failed
 **S6, replaying the S5 log.** `can_sniff.py --replay captures\s5.log --dbc dbc\h723zg_fd_test.dbc --quiet`
 gave the same summary as S5, all of it: 276 frames, the same rows and
 latest values. The candump `.log` keeps CAN FD frames whole.
+
+## Stage 4, step 2a: the sniffer window
+
+A desktop window on the step 1 engine, PySide6 (Qt). Like `can_sniff.py`, it
+never sends a frame. Start it with `n2k-sniffer` (or
+`python -m n2k_tools.gui.app`) after `pip install -e .[gui]`.
+
+What 2a has:
+
+- **Connection bar.**
+  - The adapter list comes from the same detection as `n2k_adapters.py`;
+    adapters that aren't plugged in, or are in use, are listed but greyed
+    out. **Refresh** looks again, and so does a Start that finds the adapter
+    gone or in use.
+  - Classic or FD, the bit rate and, for FD, the data bit rate.
+  - **Listen-only** is on by default. Turning it off asks first ("Bench
+    only"), and the status bar then shows an orange `ACK ON, bench only`.
+  - **NMEA 2000** decoding, on by default. **DBC…** loads DBC (or KCD, SYM,
+    ARXML) files, also while running: frames decode with them from the next
+    one on. Turning NMEA 2000 off, or changing the DBC files, clears the
+    names the old decoders gave at once.
+  - **Start / Stop** a live bus. **Open log…** replays a candump `.log` or YD
+    RAW file at 1×, 2×, 10× or as fast as possible. **Clear** empties the
+    table and the counters.
+- **Per-ID table**: ID, flags, length, count, rate, decoded name, and the
+  latest data. Bytes that changed since the frame before are bold on a yellow
+  background that fades out over 1 s, so the bytes carrying a signal stand
+  out. A row's rate shows `-` once its sender has been quiet for 3 of its
+  intervals (at least 2 s): after Stop, or when a node stops sending. In a
+  replay this goes by the log's clock, so the rates at the end of the log
+  stay.
+- **Status bar**: the bus set-up, frames per second, total frames, error
+  frames (red when not 0), the estimated bus load, and events the display
+  dropped (if any). On Stop it adds the PEAK status-message line, if there
+  were any.
+
+Bus load is estimated from each frame's length in bits, without stuff bits
+(see `src/n2k_tools/sniff/busload.py`), so it's a lower bound. Replays use the
+bit rates set in the connection bar.
+
+How it works: the engine reads the bus, or replays a log, in its own thread.
+A timer in the window, 10 times a second, drains the engine and refreshes the
+table and status bar from a snapshot. So the window doesn't handle each
+frame on its own, which keeps it responsive at high frame rates.
+
+Colours live in one place, `src/n2k_tools/gui/style.py`, with a light and a
+dark set picked from the system colours. Colour is never the only sign:
+
+| What | Look | Also shown as |
+|---|---|---|
+| Changed byte | bold, yellow background fading over 1 s | — |
+| CAN FD frame | blue Flags text | `FD`, `BRS`, `ESI` in Flags |
+| Not decoded | grey ID and name | empty name, tooltip "not decoded" |
+| Decode problem (short frame, decode failed) | amber name | the problem text as a tooltip |
+| Error frames | red count in the status bar | `errors N` |
+| Listen-only off | orange label | `ACK ON, bench only` |
+
+Tests: `tests/test_gui.py` drives the window with no screen (pytest-qt, Qt's
+offscreen platform). Frames come from python-can's virtual bus and from a
+replayed log. It covers: changed-byte marking, row order and colours, live
+frames, swapping the DBC while running, replay (and a missing file), the
+listen-only question, a missing adapter, the FD bit rates, rates going quiet,
+and the adapter list refreshing after a refused Start. `tests/test_candlelight.py`
+checks that closing a candleLight adapter gives the USB device back.
+`tests/test_busload.py` checks the frame lengths and the load estimate.
+Install with `pip install -e .[dev,gui]` to run them.
+
+### Bench check (2026-12-31)
+
+Board on the classic NMEA 2000 build; PCAN-USB FD and WeAct on the Y cable.
+
+| Step | What was done | What was seen |
+|---|---|---|
+| G1 | `n2k-sniffer` | The window opened with `pcan-fd` picked (the first usable adapter) |
+| G2 | GUI on `weact`, listen-only, while `n2k_sniff.py --adapter pcan-fd` acknowledged | Address Claim 1, Heartbeat 1, Vessel Heading 11 at 1.0/s; errors 0; load 0.1% |
+| G3 | Listen-only unticked | The "Bench only" question; with Yes, `ACK ON, bench only` in the status bar |
+| G3, first try | Stop, then Start again on `weact` | **"Access denied"**: closing the adapter didn't give the USB device back, and Windows allows one handle. Fixed in `candlelight.py` |
+| G3c, after the fix | Start, Stop, Start again on `weact` | Opened every time; the heading at 1.0/s, with the changed bytes flashing; the Heartbeat once a minute |
+| G3d | Nucleo paused in the debugger, then resumed | The heading's rate went to `-`, then back as soon as the board resumed |
+| G4 | GUI on `pcan-fd`, listen-only, nobody acknowledging | The board resent the same heading frame at about 1,636/s (63,615 frames on screen). The window stayed smooth; errors 0, nothing dropped, load 86% (once 99%; a lower bound, the bus was in fact full) |
+| G5 | `dbc/h723zg_fd_test.dbc`, FD, replay of `captures/s5.log` | `FdTestBoard` 25, `FdTestPc` 126, `FdTestEcho` 125: all 276 frames, decoded, 64 bytes, `FD BRS` |
+| G6 | GUI Start on `pcan-fd` while `n2k_sniff.py` held it | The warning "PCAN-USB FD (device ID 0) is in use by another program", naming the adapters found |
+
+Also seen: 4 error frames in one session that included a flood with nobody
+acknowledging, before and after the PCAN joined. Where they came from wasn't
+checked (perhaps a node joining the bus mid-frame; unconfirmed).
+
+Two things changed after the check, from what it showed: a row's rate now
+shows `-` once its sender is quiet (G2 showed `1.0/s` still there after
+Stop), and the adapter list refreshes after a refused Start (in G6 it still
+said "free"). The quiet rate was then seen in G3c and G3d; the refresh is
+covered by tests only.
+
+Found after the PR was opened: unticking **NMEA 2000** while running left the
+PGN names on the rows (a row kept its last decoded name when a frame decoded
+to nothing). Now changing the decoders clears those names at once. Covered
+by a test, and seen on the bench afterwards: the names went blank on
+unticking and came back on ticking again.
+
+Still to come in step 2b: the messages tree with signals, the frames list
+(filter, Pause, Follow), recording to a file, remembered settings, and a
+smoothed bus-load figure (it jumps between one-second windows).
 
 ## Things to know about `nmea2000`
 
