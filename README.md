@@ -906,7 +906,8 @@ What 2a has:
     only"), and the status bar then shows an orange `ACK ON, bench only`.
   - **NMEA 2000** decoding, on by default. **DBC…** loads DBC (or KCD, SYM,
     ARXML) files, also while running: frames decode with them from the next
-    one on.
+    one on. Turning NMEA 2000 off, or changing the DBC files, clears the
+    names the old decoders gave at once.
   - **Start / Stop** a live bus. **Open log…** replays a candump `.log` or YD
     RAW file at 1×, 2×, 10× or as fast as possible. **Clear** empties the
     table and the counters.
@@ -978,6 +979,12 @@ shows `-` once its sender is quiet (G2 showed `1.0/s` still there after
 Stop), and the adapter list refreshes after a refused Start (in G6 it still
 said "free"). The quiet rate was then seen in G3c and G3d; the refresh is
 covered by tests only.
+
+Found after the PR was opened: unticking **NMEA 2000** while running left the
+PGN names on the rows (a row kept its last decoded name when a frame decoded
+to nothing). Now changing the decoders clears those names at once. Covered
+by a test, and seen on the bench afterwards: the names went blank on
+unticking and came back on ticking again.
 
 Still to come in step 2b: the messages tree with signals, the frames list
 (filter, Pause, Follow), recording to a file, remembered settings, and a

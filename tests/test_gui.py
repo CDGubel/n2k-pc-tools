@@ -138,6 +138,29 @@ def test_live_frames_show_up(win, qtbot):
     assert win.setup_label.text().startswith("stopped")
 
 
+def test_nmea2000_off_clears_the_names(win, qtbot):
+    assert win.start()
+    sender = can.Bus(interface="virtual", channel="gui")
+    try:
+        heading = can.Message(arbitration_id=HEADING, is_extended_id=True,
+                              data=[1, 0xAF, 0, 0xFF, 0x7F, 0xFF, 0x7F, 0xFC])
+        sender.send(heading)
+        qtbot.waitUntil(lambda: win.model.rowCount() == 1, timeout=3000)
+        assert win.model.rows[0].name == "PGN 127250 Vessel Heading"
+        win.n2k_check.setChecked(False)
+        win.refresh()
+        assert win.model.rows[0].name == ""             # at once, before the next frame
+        sender.send(heading)
+        qtbot.waitUntil(lambda: win.model.rows[0].count == 2, timeout=3000)
+        assert win.model.rows[0].name == ""             # and it stays off
+        win.n2k_check.setChecked(True)
+        sender.send(heading)
+        qtbot.waitUntil(lambda: win.model.rows[0].count == 3, timeout=3000)
+        assert win.model.rows[0].name == "PGN 127250 Vessel Heading"
+    finally:
+        sender.shutdown()
+
+
 def rate_shown(win, row: int) -> str:
     return win.model.data(win.model.index(row, COL_RATE))
 

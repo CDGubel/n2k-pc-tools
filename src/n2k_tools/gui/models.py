@@ -68,9 +68,16 @@ class Row:
         self.id_text, self.flags, self.length = f.id_text, f.flags_text, f.length
         self.count, self.rate, self.data = st.count, st.rate, f.data
         self.last_t, self.interval = st.last_t, st.interval
-        d = st.last_decoded
-        self.name = d.name if d is not None else ""
-        self.problem = d.problem if d is not None else ""
+        self.take_decoded(st.last_decoded)
+
+    def take_decoded(self, d) -> bool:
+        """Name and problem from a decoded message (None: not decoded).
+        True if they changed."""
+        name = d.name if d is not None else ""
+        problem = d.problem if d is not None else ""
+        changed = (name, problem) != (self.name, self.problem)
+        self.name, self.problem = name, problem
+        return changed
 
 
 def rate_text(rate: float | None) -> str:
@@ -144,6 +151,8 @@ class PerIdModel(QAbstractTableModel):
             row = self.rows[self._index[key]]
             if st.count != row.count:
                 row.take(st, now)
+            else:       # no new frame, but the decoders may have changed (NMEA 2000 off, a DBC)
+                row.take_decoded(st.last_decoded)
         if self.rows:
             # every row: counts change, and highlights fade
             self.dataChanged.emit(self.index(0, 0),

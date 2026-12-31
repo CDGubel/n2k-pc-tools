@@ -121,9 +121,13 @@ class Engine:
 
     def set_decoders(self, decoders: DecoderChain) -> None:
         """Use other decoders from the next frame on (for example after
-        loading a DBC file). Rows already in the tables keep their last
-        decoded content until their next frame."""
-        self.decoders = decoders
+        loading a DBC file, or turning NMEA 2000 off). The per-ID rows forget
+        what the old decoders made of them, so a name doesn't stay after its
+        decoder is gone. The per-message table keeps its history."""
+        with self._lock:
+            self.decoders = decoders
+            for st in self.ids.values():
+                st.last_decoded = None
 
     def set_bitrates(self, bitrate: int | None, data_bitrate: int | None = None) -> None:
         """Turn the bus-load estimate on (bit rates given) or off (None)."""
@@ -145,8 +149,11 @@ class Engine:
 
     def process(self, frame: Frame) -> Event:
         """Decode one frame and update everything. Returns its event."""
-        decoded = None if frame.error else self.decoders.decode(frame)
+        chain = self.decoders
+        decoded = None if frame.error else chain.decode(frame)
         with self._lock:
+            if chain is not self.decoders:      # swapped while decoding: drop the old answer
+                decoded = None
             c = self.counters
             c.frames += 1
             if self.first_t is None:
