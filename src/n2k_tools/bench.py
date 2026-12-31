@@ -47,15 +47,17 @@ TESTER_PREFERRED_ADDRESS = 90
 #   starting point.
 #   candleLight adapters (gs_usb) are picked by index, 0 = the first one
 #   found; see candlelight.py for the interface "gs_usb_n2k".
+#   PCANs use the interface "pcan_n2k" (pcan.py): python-can's own, without
+#   PEAK's status messages showing up as frames.
 ADAPTERS: dict[str, dict] = {
     "pcan": {
         "label": "PCAN-USB (device ID 255)",
-        "interface": "pcan", "channel": "PCAN_USBBUS2",
+        "interface": "pcan_n2k", "channel": "PCAN_USBBUS2",
         "options": {"device_id": 255, "fd": False},
     },
     "pcan-fd": {
         "label": "PCAN-USB FD (device ID 0, classic CAN)",
-        "interface": "pcan", "channel": "PCAN_USBBUS1",
+        "interface": "pcan_n2k", "channel": "PCAN_USBBUS1",
         "options": {"device_id": 0, "fd": False},
     },
     "weact": {
@@ -76,7 +78,7 @@ def open_bus(adapter: str, listen_only: bool = False) -> can.BusABC:
     """
     a = ADAPTERS[adapter]
     options = dict(a["options"])
-    if a["interface"] == "pcan":
+    if a["interface"] == "pcan_n2k":
         options["state"] = can.BusState.PASSIVE if listen_only else can.BusState.ACTIVE
     elif listen_only:
         raise SystemExit(f"--listen-only is not supported on {a['label']}")
@@ -93,7 +95,7 @@ def open_fd_bus(adapter: str) -> can.BusABC:
         return can.Bus(interface=a["interface"], channel=a["channel"], fd=True,
                        bitrate=FD_BITRATE, data_bitrate=FD_DATA_BITRATE)
     if adapter == "pcan-fd":
-        return can.Bus(interface="pcan", channel=a["channel"], device_id=a["options"]["device_id"],
+        return can.Bus(interface=a["interface"], channel=a["channel"], device_id=a["options"]["device_id"],
                        fd=True, state=can.BusState.ACTIVE, **PCAN_FD_TIMING)
     raise SystemExit(f"{a['label']} cannot do CAN FD")
 

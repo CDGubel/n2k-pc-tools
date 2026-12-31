@@ -130,7 +130,7 @@ def open_bus(config: BusConfig) -> can.BusABC:
     if c.fd:
         if c.adapter != "pcan-fd":
             raise ValueError(f"{a['label']} cannot do CAN FD")
-        return can.Bus(interface="pcan", channel=a["channel"], device_id=device_id,
+        return can.Bus(interface=a["interface"], channel=a["channel"], device_id=device_id,
                        fd=True, state=state, **_pcan_fd_timing(c.bitrate, c.data_bitrate))
-    return can.Bus(interface="pcan", channel=a["channel"], device_id=device_id,
+    return can.Bus(interface=a["interface"], channel=a["channel"], device_id=device_id,
                    fd=False, bitrate=c.bitrate, state=state)

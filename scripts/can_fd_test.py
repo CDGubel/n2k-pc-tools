@@ -30,6 +30,7 @@ import time
 import can
 
 from n2k_tools.bench import ADAPTERS, FD_BITRATE, FD_DATA_BITRATE, open_fd_bus
+from n2k_tools.pcan import status_summary
 
 ID_BOARD = 0x00FD0016
 ID_PC = 0x00FD0032
@@ -170,7 +171,7 @@ def main() -> None:
     print()
     gaps = [b - a for a, b in zip(board, board[1:]) if b - a != 1]
     rep.check("1 board frames: FD, BRS, 64 bytes, data ok, about 1 per second",
-              len(board) >= int(elapsed) - 2 and not board_bad and not gaps,
+              len(board) >= max(1, int(elapsed) - 2) and not board_bad and not gaps,
               f"{len(board)} good, {len(board_bad)} bad in {elapsed:.0f} s, "
               f"counters {board[:1]}..{board[-1:]}, gaps {len(gaps)}")
     missing = sorted(set(sent) - set(echo_ok))
@@ -183,6 +184,8 @@ def main() -> None:
               f"bad {len(echo_bad)}, send failed {send_failed}{rtt}")
     rep.check("3 no error frames and no other frames", errors == 0 and not other,
               f"error frames {errors}, other frames {len(other)}")
+    if line := status_summary(bus):
+        print(line)
     print(f"\nRESULT {'PASS' if rep.failed == 0 else 'FAIL'}: "
           f"{rep.passed} passed, {rep.failed} failed")
 
