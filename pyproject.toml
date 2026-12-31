@@ -24,7 +24,11 @@ gs_usb_n2k = "n2k_tools.candlelight:WallClockGsUsbBus"
 pcan_n2k = "n2k_tools.pcan:StatusFilterPcanBus"
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10"]
+dev = ["pytest>=8,<10", "pytest-qt>=4.4"]
+gui = ["PySide6>=6.8"]                 # the sniffer window (LGPL-3.0, installed from PyPI)
+
+[project.gui-scripts]
+n2k-sniffer = "n2k_tools.gui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

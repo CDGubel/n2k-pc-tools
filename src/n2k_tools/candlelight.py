@@ -52,6 +52,7 @@ from dataclasses import dataclass
 import can
 import usb.core
 import usb.backend.libusb1
+import usb.util
 from can.exceptions import CanInitializationError
 from can.interfaces.gs_usb import GsUsbBus
 from gs_usb.gs_usb import GsUsb
@@ -193,6 +194,15 @@ def start_flags(feature: int, fd: bool, listen_only: bool) -> int:
     return flags
 
 
+def release(dev: GsUsb) -> None:
+    """Close the libusb handle a GsUsb device holds. On Windows only one handle
+    to a device can be open; pyusb otherwise keeps it until garbage collection."""
+    try:
+        usb.util.dispose_resources(dev.gs_usb)
+    except Exception:       # noqa: BLE001 - nothing more to give back
+        pass
+
+
 def probe(index: int = 0, bitrate: int = 500_000, data_bitrate: int = 2_000_000) -> str:
     """The adapter's FD limits and the timing it would get, as text.
     Only control reads: the CAN channel is not started."""
@@ -234,6 +244,9 @@ class WallClockGsUsbBus(GsUsbBus):
             raise CanInitializationError(
                 f"Cannot find candleLight adapter {index}. Adapters found: {len(devs)}")
         self.gs_usb = devs[index]
+        for other in devs:
+            if other is not self.gs_usb:
+                release(other)
         self._index = index
         self.channel_info = channel
         self._can_protocol = can.CanProtocol.CAN_FD if fd else can.CanProtocol.CAN_20
@@ -243,14 +256,19 @@ class WallClockGsUsbBus(GsUsbBus):
         self.listen_only = listen_only
         self.timing = None          # (nominal, data) as (brp, tseg1, tseg2, sjw), for printing
 
-        if fd:
-            self._start_fd(bitrate, data_bitrate)
-        else:
-            flags = start_flags(self.gs_usb.device_capability.feature, False, listen_only)
-            nominal = bit_timing(self.gs_usb.device_capability, bitrate)
-            self._set_timing(BREQ_BITTIMING, nominal)
-            self.gs_usb.start(flags)
-            self.timing = (nominal, None)
+        try:
+            if fd:
+                self._start_fd(bitrate, data_bitrate)
+            else:
+                flags = start_flags(self.gs_usb.device_capability.feature, False, listen_only)
+                nominal = bit_timing(self.gs_usb.device_capability, bitrate)
+                self._set_timing(BREQ_BITTIMING, nominal)
+                self.gs_usb.start(flags)
+                self.timing = (nominal, None)
+        except BaseException:
+            release(self.gs_usb)    # so the next try isn't refused
+            self._is_shutdown = True
+            raise
         can.BusABC.__init__(self, channel=channel, can_filters=can_filters, **kwargs)
 
     def _set_timing(self, request: int, timing: tuple[int, int, int, int]) -> None:
@@ -281,6 +299,20 @@ class WallClockGsUsbBus(GsUsbBus):
         dev.ctrl_transfer(0x41, BREQ_MODE, 0, 0, struct.pack("<II", MODE_START, flags))
         self.gs_usb.device_flags = flags
         self.timing = (nominal, data_phase)
+
+    def shutdown(self) -> None:
+        """Stop the channel and give the USB device back.
+
+        GsUsbBus.shutdown leaves the libusb handle open. On Windows only one
+        handle to the device can be open, so a second open in the same
+        program (the GUI's Stop, then Start) failed with "Access denied".
+        """
+        if self._is_shutdown:
+            return
+        can.BusABC.shutdown(self)
+        self.gs_usb.stop()
+        release(self.gs_usb)
+        self._is_shutdown = True
 
     def send(self, msg: can.Message, timeout=None) -> None:
         if self.listen_only:

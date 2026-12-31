@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 import can
 
+from n2k_tools.sniff.busload import LoadMeter
 from n2k_tools.sniff.decode import Decoded, DecoderChain
 from n2k_tools.sniff.frame import Frame
 from n2k_tools.sniff.logs import LogWriter
@@ -114,6 +115,31 @@ class Engine:
         self._stop = threading.Event()
         self._bus: can.BusABC | None = None
         self.error: BaseException | None = None    # what stopped the reader thread, if anything
+        self.load_meter: LoadMeter | None = None
+
+    # ------------------------------------------------------------ settings
+
+    def set_decoders(self, decoders: DecoderChain) -> None:
+        """Use other decoders from the next frame on (for example after
+        loading a DBC file). Rows already in the tables keep their last
+        decoded content until their next frame."""
+        self.decoders = decoders
+
+    def set_bitrates(self, bitrate: int | None, data_bitrate: int | None = None) -> None:
+        """Turn the bus-load estimate on (bit rates given) or off (None)."""
+        with self._lock:
+            self.load_meter = LoadMeter(bitrate, data_bitrate) if bitrate else None
+
+    def bus_load(self, now: float | None = None) -> float | None:
+        """Estimated bus load, 0.0 to 1.0, or None if off or not known yet.
+        It counts the time frames keep the bus busy, without stuff bits (see
+        busload.py). ``now`` is a time on the frames' clock (default: the
+        wall clock, which live frames use)."""
+        with self._lock:
+            m = self.load_meter
+            if m is None:
+                return None
+            return m.load_at(time.time() if now is None else now)
 
     # ------------------------------------------------------------ frames in
 
@@ -139,6 +165,8 @@ class Engine:
                 if decoded is not None and decoded.complete and not decoded.failed:
                     c.messages += 1
                     self.messages.setdefault(decoded.key, Stats()).update(frame, decoded)
+            if self.load_meter is not None:
+                self.load_meter.add(frame)
             if self.log is not None:
                 self.log.write(frame)
             if len(self._events) == self._events.maxlen:
@@ -239,3 +267,6 @@ class Engine:
             self.messages.clear()
             self.first_t = self.last_t = None
             self.dropped_events = 0
+            if self.load_meter is not None:
+                m = self.load_meter
+                self.load_meter = LoadMeter(m.bitrate, m.data_bitrate, m.window)
