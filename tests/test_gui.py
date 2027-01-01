@@ -82,6 +82,7 @@ def test_model_rows_sorted_and_coloured():
 
 def test_rate_text_and_fade():
     assert rate_text(None) == "-" and rate_text(1.0) == "1.0/s" and rate_text(1570.4) == "1570/s"
+    assert rate_text(1 / 60) == "1.0/min" and rate_text(0.1) == "0.1/s"
     assert faded(DARK.changed_bg, 0.0).alphaF() == pytest.approx(1.0)
     assert faded(DARK.changed_bg, 0.5).alphaF() == pytest.approx(0.5, abs=0.01)
     assert faded(DARK.changed_bg, 1.0) is None
@@ -95,6 +96,9 @@ def test_rate_goes_quiet():
     fast = Row((HEADING, False), rate=100.0, interval=0.01, last_t=100.0)
     assert fast.rate_at(101.9) == 100.0             # at least 2 s, even for fast rows
     assert fast.rate_at(102.1) is None
+    # a live row while an older log replays: its frames are "after" the log's clock
+    assert row.rate_at(50.0) is None
+    assert row.rate_at(99.0) == 1.0         # a little out of order is fine
 
 
 # ----------------------------------------------------------------- window
@@ -215,8 +219,13 @@ def test_replay_a_log(win, qtbot, tmp_path):
     assert {r.id_text: r.count for r in win.model.rows} == {"00FD0016": 5, "09F11216": 1}
     # the log's clock, not the PC's: the rates at the end of the log stay
     assert [rate_shown(win, i) for i in range(2)] == ["5.0/s", "-"]
+    # the other views: the messages tree and the frames list
+    assert [m.name for m in win.messages.rows] == ["FdTestBoard", "PGN 127250 Vessel Heading"]
+    assert win.frames.model.rowCount() == 6
+    assert win.tabs.tabText(0) == "Per ID" and win.tabs.tabText(1) == "Messages"
     win.clear()
     assert win.model.rowCount() == 0 and win.total_label.text() == "total 6"   # until the next refresh
+    assert win.messages.rowCount() == 0 and win.frames.model.rowCount() == 0
     win.refresh()
     assert win.total_label.text() == "total 0"
 

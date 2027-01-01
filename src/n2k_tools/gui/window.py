@@ -1,9 +1,11 @@
-"""The sniffer window: connection bar, per-ID table, status bar.
+"""The sniffer window: connection bar; tabs with the per-ID table and the
+messages tree; the frames list below them, in a splitter; status bar.
 
 The engine reads the bus (or a log being replayed) in its own thread. The
 window doesn't get a signal per frame: a timer, ten times a second, drains
-the engine's events and refreshes the table and the status bar from a
-snapshot. That keeps the window responsive at thousands of frames a second.
+the engine's events into the frames list and refreshes the tables and the
+status bar from a snapshot. That keeps the window responsive at thousands
+of frames a second.
 
 Safety: listen-only is on by default, and turning it off asks first. No
 control here sends a frame.
@@ -17,15 +19,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import can
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFontDatabase, QFontMetrics
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-    QMainWindow, QMessageBox, QPushButton, QRadioButton, QTableView, QVBoxLayout, QWidget,
+    QMainWindow, QMessageBox, QPushButton, QRadioButton, QSplitter, QTableView, QTabWidget,
+    QTreeView, QVBoxLayout, QWidget,
 )
 
 from n2k_tools.adapters import AdapterUnavailable, find_gs_usb, find_pcan, problem
 from n2k_tools.bench import ADAPTERS
+from n2k_tools.gui import messages as M
+from n2k_tools.gui.frames import FramesPanel
 from n2k_tools.gui.models import (
     COL_COUNT, COL_DATA, COL_FLAGS, COL_ID, COL_LEN, COL_NAME, COL_RATE, ByteDelegate, PerIdModel,
 )
@@ -80,7 +85,7 @@ class MainWindow(QMainWindow):
     def __init__(self, adapters: list[AdapterChoice] | None = None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("n2k sniffer")
-        self.resize(1100, 650)
+        self.resize(1200, 800)
         self.theme = theme_for(self.palette())
         self.engine = Engine()
         self.bus: can.BusABC | None = None
@@ -97,12 +102,26 @@ class MainWindow(QMainWindow):
 
         self._build_connection_bar()
         self._build_table()
+        self._build_messages()
+        self.frames = FramesPanel(self.theme)
         self._build_status_bar()
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.table, "Per ID")
+        self.tabs.addTab(self.tree, "Messages")
+        # The frames list below the tabs; drag the handle to resize it, or
+        # all the way down to close it.
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter.addWidget(self.tabs)
+        self.splitter.addWidget(self.frames)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 2)
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.addWidget(self.bar1)
         layout.addWidget(self.bar2)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(self.splitter, 1)
         self.setCentralWidget(central)
 
         self.set_adapters(adapters if adapters is not None else detect_adapters())
@@ -201,6 +220,25 @@ class MainWindow(QMainWindow):
                            (COL_COUNT, text.horizontalAdvance("0,000,000")),
                            (COL_RATE, text.horizontalAdvance("00000/s")),
                            (COL_NAME, text.horizontalAdvance("0" * 36))):
+            header.resizeSection(col, width + 20)
+        header.setStretchLastSection(True)
+
+    def _build_messages(self) -> None:
+        self.messages = M.MessagesModel(self.theme, parent=self)
+        self.tree = QTreeView()
+        self.tree.setModel(self.messages)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setAlternatingRowColors(True)
+        header = self.tree.header()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        fixed = QFontMetrics(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        text = self.tree.fontMetrics()
+        for col, width in ((M.COL_MESSAGE, text.horizontalAdvance("0" * 36)),
+                           (M.COL_SOURCE, text.horizontalAdvance("000 -> all P0")),
+                           (M.COL_ID, fixed.horizontalAdvance("00000000")),
+                           (M.COL_COUNT, text.horizontalAdvance("0,000,000")),
+                           (M.COL_RATE, text.horizontalAdvance("00000/s")),
+                           (M.COL_VALUE, text.horizontalAdvance("0" * 24))):
             header.resizeSection(col, width + 20)
         header.setStretchLastSection(True)
 
@@ -409,18 +447,22 @@ class MainWindow(QMainWindow):
     def clear(self) -> None:
         self.engine.clear()
         self.model.clear()
+        self.messages.clear()
+        self.frames.clear()
         self._last_frames = 0
 
     # ------------------------------------------------------------ refresh
 
     def refresh(self) -> None:
-        """Ten times a second: drain the engine, update the table and status bar."""
-        self.engine.drain()         # the frames list (step 2b) will show these
+        """Ten times a second: drain the engine, update the views and status bar."""
+        self.frames.add(self.engine.drain())
         snap = self.engine.snapshot()
         # Rates go to "-" when a sender is quiet: by the PC clock live and
         # after Stop, by the log's clock in a replay (so the end of a log
         # keeps its rates).
-        self.model.update(snap.ids, bus_now=snap.last_t if self._log_clock else time.time())
+        bus_now = snap.last_t if self._log_clock else time.time()
+        self.model.update(snap.ids, bus_now=bus_now)
+        self.messages.update(snap.messages, bus_now=bus_now)
 
         now = time.monotonic()
         dt = now - self._last_tick

@@ -190,7 +190,7 @@ is listen-only by default on every adapter, the WeAct included.
 | 1 | Install; decode frames offline; simulated two-node bus | Nothing | **done** (2026-11-28) |
 | 2 | Sniffer: live decode from PCAN-USB, YD RAW logging | A real bus (board + transceiver, or two PCAN channels) | **working** on two PCANs (2026-11-28) |
 | 3 | Node checker: PASS/FAIL checks of a node from the PC | Board at phase 4 on a real bus | **working** against the PC node (2026-11-28) and against the board (2026-12-06 on a PCAN-USB, 2026-12-25 on a WeAct, 2026-12-27 on a PCAN-USB FD with the WeAct sniffing) |
-| 4 | GUI: a sniffer for CAN, CAN FD and NMEA 2000 with DBC decoding, then more | Stages 2 and 3 | **step 1 working** (2026-12-30): the engine and `can_sniff.py`. **step 2a working** (2026-12-31): the window with the per-ID table, checked on the bench |
+| 4 | GUI: a sniffer for CAN, CAN FD and NMEA 2000 with DBC decoding, then more | Stages 2 and 3 | **step 1 working** (2026-12-30): the engine and `can_sniff.py`. **step 2a working** (2026-12-31): the window with the per-ID table, checked on the bench. **step 2b-1 working** (2026-12-31): the messages tree and the frames list, checked on the bench |
 | - | CAN FD test (not NMEA 2000): 500 kbit/s / 2 Mbit/s against the board's `CAN_FD_TEST` build | Board with the FD build, WeAct | **working** on the WeAct and the PCAN-USB FD (2026-12-26) |
 
 ## Stage 1: what works
@@ -917,7 +917,7 @@ What 2a has:
   out. A row's rate shows `-` once its sender has been quiet for 3 of its
   intervals (at least 2 s): after Stop, or when a node stops sending. In a
   replay this goes by the log's clock, so the rates at the end of the log
-  stay.
+  stay; rows from a live run before the replay show `-`.
 - **Status bar**: the bus set-up, frames per second, total frames, error
   frames (red when not 0), the estimated bus load, and events the display
   dropped (if any). On Stop it adds the PEAK status-message line, if there
@@ -986,9 +986,80 @@ to nothing). Now changing the decoders clears those names at once. Covered
 by a test, and seen on the bench afterwards: the names went blank on
 unticking and came back on ticking again.
 
-Still to come in step 2b: the messages tree with signals, the frames list
-(filter, Pause, Follow), recording to a file, remembered settings, and a
-smoothed bus-load figure (it jumps between one-second windows).
+## Stage 4, step 2b-1: the messages tree and the frames list
+
+The window now has two tabs, **Per ID** and **Messages**, and below them the
+**frames list**, in a splitter: drag the handle to share the height, or all
+the way down to close the list.
+
+- **Messages tree**: one row per decoded message: a DBC message, or an
+  NMEA 2000 PGN from one sender. Columns: name, source (`dbc`, or the
+  NMEA 2000 sender, destination and priority), ID, count, rate, and a
+  summary of the signals. Expand a message to see each signal with its
+  value and unit. A value that changed is bold on the same fading yellow
+  as a changed byte. Only complete messages count: a Fast Packet message
+  shows once all its frames are in. Messages are in order: DBC first, then
+  NMEA 2000 by PGN number. Rows keep their place, and stay expanded, as
+  new messages arrive. Rates below 0.1 a second show per minute, so the
+  Heartbeat reads `1.0/min`, not `0.0/s`.
+- **Frames list**: every frame in order, newest at the bottom: time, ID,
+  flags, length, name, signals and data. It keeps the last 100,000 frames
+  (about a minute at a full 250 kbit/s bus, more than a day at 1 frame a
+  second).
+  - **Filter**: text matched, case ignored, against the ID, the flags, the
+    name and the signals. It applies a quarter of a second after typing
+    stops. **Errors only** shows only error frames (red rows, `ERR`).
+  - **Pause** freezes the list. Frames still arrive, are counted, and are
+    kept; the bar shows `paused, N new`, and they appear on resume.
+  - **Follow** keeps the newest frame in view. Scrolling up turns it off;
+    tick it again to jump back to the end.
+  - A Fast Packet frame shows its PGN with `(part)`, in grey.
+- **Clear** empties all three views.
+
+Timing, measured with the window on screen (not on the bench): with the
+list full at 100,000 frames and 1,600 frames a second arriving, a refresh
+took about 5 ms (at most 16 ms) of the 100 ms between refreshes. A filter
+over 100,000 frames took about 0.17 s the first time and about 11 ms after.
+
+Tests: `tests/test_gui_views.py` checks the tree (order, signals, changed
+values, rows keeping their place, quiet rates; Qt's model checker on the
+tree) and the frames list (colours, filter, errors only, dropping the
+oldest, Pause, Follow turning off, the filter waiting for typing to pause).
+
+### Bench check (2026-12-31)
+
+Board on the classic NMEA 2000 build; PCAN-USB FD and WeAct on the Y cable;
+the GUI on the WeAct, listen-only.
+
+| Step | What was done | What was seen |
+|---|---|---|
+| V1 | Messages tab, `PGN 127250 Vessel Heading` expanded, while `n2k_sniff.py --adapter pcan-fd` acknowledged | `sid` and `heading` flashed yellow every second; `reference` and the n/a fields didn't. Source `22 -> all P2`. Address Claim and Heartbeat listed with all their fields |
+| V2 | Filter `heart` | Only the Heartbeat frames |
+| V3 | Pause for a while, then resume | The list stood still, then the frames came back |
+| V4 | Scrolled the list up | Follow turned itself off; ticking it jumped back to the newest frame |
+| V5 | Board started with nobody acknowledging | The board resent its Address Claim (101,687 times in one run). The window stayed smooth; the list held at 100,000 frames |
+| V6 | Test DBC, FD, replay of `captures/s5.log` (stopped partway) | FdTestBoard, FdTestPc and FdTestEcho decoded; their counters counted up in the frames list, at 1/s and 5/s |
+| V7 | Splitter handle dragged down, then up | The frames list closed and came back |
+
+Also seen in the frames list:
+- After nobody had acknowledged for a while, headings `sid=101` to `109`
+  arrived within 5 ms once the PCAN started acknowledging. In another run,
+  the heading count was 109 with `sid` at 207. Both fit the board dropping
+  or queueing frames while nobody acknowledges (unconfirmed, firmware side).
+- Once, two Heartbeats were about 35 s apart (`1.7/min`), not 60 s
+  (unconfirmed; perhaps the first one after a reset).
+
+Fixed after what the check showed:
+- The Heartbeat's rate showed `0.0/s`; rates below 0.1 a second now show
+  per minute.
+- During the replay, the live Address Claim row still showed `1646/s`: its
+  frames were later than the log's clock. Such rows now show `-`.
+
+Both are covered by tests, not yet seen on the bench.
+
+Still to come in step 2b-2: recording to a file (candump `.log` by default)
+and saving the list, remembered settings (listen-only always starts on),
+managing the DBC list, and a smoothed bus-load figure.
 
 ## Things to know about `nmea2000`
 

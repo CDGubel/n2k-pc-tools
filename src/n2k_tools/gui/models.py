@@ -32,6 +32,22 @@ QUIET_INTERVALS = 3
 QUIET_MIN_S = 2.0
 
 
+def quiet_rate(rate: float | None, interval: float | None, last_t: float,
+               bus_now: float | None) -> float | None:
+    """The rate, or None once the sender has gone quiet: no frame for
+    QUIET_INTERVALS of its intervals, and at least QUIET_MIN_S. With no
+    clock (bus_now None) the rate as it is."""
+    if rate is None or bus_now is None:
+        return rate
+    age = bus_now - last_t
+    if age < -QUIET_MIN_S:
+        # the row's last frame is later than the clock: it came from another
+        # source (live frames, then an older log replayed), so it's quiet here
+        return None
+    quiet_after = max(QUIET_INTERVALS * (interval or 0.0), QUIET_MIN_S)
+    return None if age > quiet_after else rate
+
+
 @dataclass
 class Row:
     key: tuple[int, bool]
@@ -48,12 +64,7 @@ class Row:
     changed_at: list[float] = field(default_factory=list)
 
     def rate_at(self, bus_now: float | None) -> float | None:
-        """The rate, or None once the sender has gone quiet: no frame for
-        QUIET_INTERVALS of its intervals, and at least QUIET_MIN_S."""
-        if self.rate is None or bus_now is None:
-            return self.rate
-        quiet_after = max(QUIET_INTERVALS * (self.interval or 0.0), QUIET_MIN_S)
-        return None if bus_now - self.last_t > quiet_after else self.rate
+        return quiet_rate(self.rate, self.interval, self.last_t, bus_now)
 
     def take(self, st: Stats, now: float) -> None:
         f = st.last_frame
@@ -85,6 +96,8 @@ def rate_text(rate: float | None) -> str:
         return "-"
     if rate == float("inf"):
         return "burst"
+    if rate < 0.1:      # slow senders, such as the once-a-minute Heartbeat
+        return f"{rate * 60:.1f}/min"
     return f"{rate:.1f}/s" if rate < 100 else f"{rate:.0f}/s"
 
 
